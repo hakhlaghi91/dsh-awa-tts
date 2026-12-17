@@ -7,6 +7,7 @@ import { AwaError } from '../src/errors.js'
 import { GeminiTtsProvider } from '../src/gemini.js'
 import { KeyPool } from '../src/keys.js'
 import { SettingsStore } from '../src/settings.js'
+import { encodeWav } from '../src/audio.js'
 
 const withStore = async (run) => {
   const dir = await mkdtemp(join(tmpdir(), 'awa-keys-'))
@@ -51,6 +52,24 @@ const audioResponse = (pcm, rate = 24000) => {
     usageMetadata: { totalTokenCount: 10 },
   })
 }
+
+const wavResponse = (pcm, rate = 16000) =>
+  JSON.stringify({
+    candidates: [
+      {
+        content: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: 'audio/wav',
+                data: encodeWav(pcm, rate).toString('base64'),
+              },
+            },
+          ],
+        },
+      },
+    ],
+  })
 
 const response = (status, body, headers = {}) => ({
   ok: status >= 200 && status < 300,
@@ -151,3 +170,24 @@ test('fails clearly when no key is configured', async () => {
     )
   })
 })
+
+test('decodes WAV audio from newer TTS models and resamples it', async () => {
+  await withStore(async (store) => {
+    await store.addKey({ key: 'AIzaWAVKEY000001' })
+    const pool = new KeyPool({ store, cooldownSeconds: 60, maxFailures: 3 })
+    const source = new Int16Array(1600)
+    for (let i = 0; i < source.length; i += 1) source[i] = (i % 100) * 50
+    const fetchImpl = async () => response(200, wavResponse(source, 16000))
+    const provider = new GeminiTtsProvider({ keyPool: pool, fetchImpl })
+    const result = await provider.synthesize({ text: 'سلام', settings: settings() })
+    assert.equal(result.mimeType, 'audio/wav')
+    assert.equal(result.pcm.length, Math.round(source.length * 1.5))
+    assert.ok(rms(result.pcm) > 0)
+  })
+})
+
+const rms = (pcm) => {
+  let sum = 0
+  for (const sample of pcm) sum += sample * sample
+  return Math.sqrt(sum / pcm.length)
+}

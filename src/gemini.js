@@ -1,4 +1,4 @@
-import { decodeBase64Pcm, resamplePcm } from './audio.js'
+import { decodeBase64Pcm, decodeWav, resamplePcm } from './audio.js'
 import { AwaError } from './errors.js'
 import { maskSecret } from './util.js'
 
@@ -204,13 +204,12 @@ export class GeminiTtsProvider {
         },
       )
     }
-    const rateMatch = /rate=(\d+)/i.exec(inline.mimeType)
-    const providerRate = rateMatch ? Number(rateMatch[1]) : settings.sampleRate
-    const pcm = resamplePcm(
-      decodeBase64Pcm(inline.data),
-      providerRate,
+    const { pcm: decoded, sampleRate: providerRate } = decodeAudioPayload(
+      inline.data,
+      inline.mimeType,
       settings.sampleRate,
     )
+    const pcm = resamplePcm(decoded, providerRate, settings.sampleRate)
     return {
       pcm,
       sampleRate: settings.sampleRate,
@@ -218,4 +217,29 @@ export class GeminiTtsProvider {
       usage: data.usageMetadata ?? null,
     }
   }
+}
+
+/**
+ * Gemini TTS models return different containers:
+ * raw L16 PCM (`audio/L16;codec=pcm;rate=24000`) or a complete WAV
+ * (`audio/wav`) on newer models. Decode both to mono 16-bit PCM.
+ */
+function decodeAudioPayload(base64, mimeType, fallbackRate) {
+  const type = String(mimeType ?? '').toLowerCase()
+  if (type.includes('wav')) {
+    const wav = decodeWav(Buffer.from(base64, 'base64'))
+    return { pcm: wav.pcm, sampleRate: wav.sampleRate || fallbackRate }
+  }
+  if (type.includes('l16') || type.includes('pcm') || type === '') {
+    const rateMatch = /rate=(\d+)/i.exec(type)
+    return {
+      pcm: decodeBase64Pcm(base64),
+      sampleRate: rateMatch ? Number(rateMatch[1]) : fallbackRate,
+    }
+  }
+  throw new AwaError(
+    'GEMINI_HTTP_ERROR',
+    `Unsupported Gemini audio format "${mimeType}".`,
+    { mimeType, supported: ['audio/L16', 'audio/pcm', 'audio/wav'] },
+  )
 }

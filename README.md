@@ -86,7 +86,7 @@ rejected with the allowed names in `error.details`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `model` | `gemini-2.5-flash-preview-tts` | Gemini TTS model |
+| `model` | `gemini-3.8-flash-tts` | Gemini TTS model |
 | `voice` | `Kore` | Prebuilt voice name |
 | `stylePrompt` | `""` | Acting/style instruction prepended to text |
 | `apiBase` | Gemini v1beta URL | REST base (proxies, tests) |

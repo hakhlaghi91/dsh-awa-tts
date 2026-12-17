@@ -5,7 +5,7 @@ import { isPlainObject, maskSecret, newId, writeJsonAtomic } from './util.js'
 
 export const DEFAULT_SETTINGS = Object.freeze({
   /** Gemini TTS model used for every request. */
-  model: 'gemini-2.5-flash-preview-tts',
+  model: 'gemini-3.8-flash-tts',
   /** Prebuilt Gemini voice name. */
   voice: 'Kore',
   /** Optional acting/style instruction prepended to the text. */
