@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>آوا · تبدیل SRT به گفتار</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">آ</span>
+        <div>
+          <h1>آوا</h1>
+          <p>تبدیل زیرنویس SRT به گفتار با Gemini TTS</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="health" class="pill">در حال بررسی…</span>
+        <a class="btn ghost" href="/api" target="_blank" rel="noopener">API</a>
+        <a class="btn ghost" href="/openapi.json" target="_blank" rel="noopener">OpenAPI</a>
+      </div>
+    </header>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="create" class="active">تولید صوت</button>
+      <button data-tab="jobs">کارها</button>
+      <button data-tab="keys">کلیدها</button>
+      <button data-tab="settings">تنظیمات</button>
+      <button data-tab="help">راهنما</button>
+    </nav>
+
+    <main>
+      <section id="tab-create" class="panel active">
+        <div class="card">
+          <h2>از SRT صوت بساز</h2>
+          <label class="field">
+            <span>فایل زیرنویس</span>
+            <input id="srtFile" type="file" accept=".srt,.txt,text/plain" />
+          </label>
+          <label class="field">
+            <span>یا متن SRT را اینجا بچسبان</span>
+            <textarea id="srtText" rows="10" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;سلام دنیا"></textarea>
+          </label>
+          <div class="row">
+            <label class="field grow">
+              <span>نام کار (اختیاری)</span>
+              <input id="jobName" type="text" placeholder="مثلاً: ویدیوی آموزش" />
+            </label>
+            <label class="field small">
+              <span>چانک سفارشی (ثانیه)</span>
+              <input id="chunkSeconds" type="number" min="10" max="480" value="240" disabled />
+            </label>
+            <label class="check">
+              <input id="overrideChunk" type="checkbox" />
+              <span>اعمال روی این کار</span>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="createJob" class="btn primary">ساخت صوت</button>
+            <button id="previewChunks" class="btn ghost">پیش‌نمایش چانک‌ها</button>
+            <span id="createStatus" class="muted"></span>
+          </div>
+          <pre id="chunkPreview" class="code hidden"></pre>
+        </div>
+      </section>
+
+      <section id="tab-jobs" class="panel">
+        <div class="split">
+          <div class="card list-card">
+            <div class="row space">
+              <h2>کارها</h2>
+              <button id="refreshJobs" class="btn ghost small">به‌روزرسانی</button>
+            </div>
+            <div id="jobList" class="list"></div>
+          </div>
+          <div id="jobDetail" class="card detail">
+            <p class="muted">یک کار را از فهرست انتخاب کنید.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-keys" class="panel">
+        <div class="card">
+          <h2>کلیدهای Gemini</h2>
+          <div class="row">
+            <input id="keyValue" type="password" placeholder="AIza… یا AQ.…" autocomplete="off" class="grow" />
+            <input id="keyLabel" type="text" placeholder="برچسب (اختیاری)" />
+            <button id="addKey" class="btn primary">افزودن</button>
+          </div>
+          <p class="muted small">
+            کلیدها فقط روی همین دستگاه در <code>data/keys.json</code> با دسترسی ۰۶۰۰ ذخیره می‌شوند و از طریق API فقط
+            ماسک‌شده برمی‌گردند. با چند کلید، سهمیهٔ تمام‌شده به‌طور خودکار به کلید بعدی منتقل می‌شود.
+          </p>
+          <div id="keyList" class="list"></div>
+        </div>
+      </section>
+
+      <section id="tab-settings" class="panel">
+        <div class="card">
+          <div class="row space">
+            <h2>تنظیمات</h2>
+            <div class="actions">
+              <button id="saveSettings" class="btn primary">ذخیره</button>
+              <button id="resetSettings" class="btn ghost">بازگشت به پیش‌فرض</button>
+            </div>
+          </div>
+          <div id="settingsForm" class="settings-grid"></div>
+          <p id="settingsStatus" class="muted"></p>
+        </div>
+      </section>
+
+      <section id="tab-help" class="panel">
+        <div class="card prose">
+          <h2>راهنمای سریع</h2>
+          <ol>
+            <li>در تب <b>کلیدها</b> یک یا چند کلید Gemini اضافه کن (یا در تنظیمات <code>mock</code> را روشن کن تا بدون کلید تست کنی).</li>
+            <li>در تب <b>تولید صوت</b> فایل SRT را بارگذاری (یا متنش را بچسبان) و «ساخت صوت» را بزن.</li>
+            <li>در تب <b>کارها</b> پیشرفت، خطاها و لاگ‌ها را ببین و فایل WAV نهایی را دانلود کن.</li>
+          </ol>
+          <h3>برای ایجنت‌ها</h3>
+          <p>همهٔ همین قابلیت‌ها از طریق API JSON هم در دسترس است. نقطهٔ شروع <code>/api</code> و قرارداد کامل <code>/openapi.json</code> است. راهنمای کامل ایجنت‌ها در فایل <code>docs/AGENT_GUIDE.md</code> داخل ریپو قرار دارد.</p>
+          <pre class="code">curl -s http://127.0.0.1:8899/api/health
+jq -Rs '{srt: ., name: "demo"}' demo.srt \
+  | curl -s -X POST http://127.0.0.1:8899/api/jobs \
+      -H 'content-type: application/json' --data-binary @-</pre>
+          <h3>نکته‌های زمانی</h3>
+          <ul>
+            <li>هر چانک پس از تولید، در صورت بلند بودن بدون تغییر تن صدا فشرده می‌شود تا با بازهٔ زیرنویسش جور دربیاید.</li>
+            <li>هم‌ترازی در مرز چانک‌ها دقیق است؛ داخل چانک ممکن است گفتار کمی از هر خط زیرنویس جدا شود.</li>
+            <li>هرچه <code>targetChunkSeconds</code> کمتر باشد، هم‌ترازی دقیق‌تر و مصرف سهمیه بیشتر می‌شود.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+    <script src="/assets/app.js"></script>
+  </body>
+</html>

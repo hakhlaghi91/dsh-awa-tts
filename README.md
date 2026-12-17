@@ -27,6 +27,10 @@ TTS render it with rotating API keys, and get back one time-aligned WAV file.
 node bin/awa.js serve --port 8899 --data-dir data
 ```
 
+Open **http://127.0.0.1:8899/** for the web console (humans), and
+**http://127.0.0.1:8899/api** for the agent-facing JSON API. The full agent
+manual is [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
+
 Then, from another shell:
 
 ```bash
@@ -54,10 +58,27 @@ curl -s -X POST http://127.0.0.1:8899/api/keys \
 curl -s http://127.0.0.1:8899/api/keys | jq
 ```
 
+## Web console (for humans)
+
+The server ships a small RTL Persian console at `/` with no build step:
+
+- **تولید صوت** — upload or paste SRT, preview chunks, create a job.
+- **کارها** — live progress, structured errors, logs, audio player/download,
+  cancel and delete.
+- **کلیدها** — add/remove/reset Gemini keys with masked display and health.
+- **تنظیمات** — every setting editable, with defaults and reset.
+- **راهنما** — quick start and API hints.
+
+It is served by the same Node process, so there is nothing to deploy
+separately. (GitHub Pages cannot host this project by itself: it needs the API
+server. The console is plain HTML/CSS/JS and could be pointed at a remote API if
+desired.)
+
 ## API
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/` | Persian web console (HTML) |
 | GET | `/api` | Capability index and conventions |
 | GET | `/openapi.json` | OpenAPI 3.1 contract |
 | GET | `/api/health` | Server, job queue and key health |
@@ -140,7 +161,9 @@ awa srt chunk --file subtitles.srt
 
 ```
 bin/awa.js        CLI (serve + HTTP client commands)
-src/server.js     zero-dependency JSON HTTP API
+public/           web console (index.html, app.js, style.css)
+docs/             agent guide
+src/server.js     zero-dependency JSON HTTP API + static console
 src/settings.js   settings schema/validation + key storage
 src/keys.js       key rotation and health
 src/gemini.js     Gemini TTS provider (generateContent, AUDIO)

@@ -191,3 +191,23 @@ const rms = (pcm) => {
   for (const sample of pcm) sum += sample * sample
   return Math.sqrt(sum / pcm.length)
 }
+
+test('falls back to GEMINI_API_KEY when no stored key exists', async () => {
+  await withStore(async (store) => {
+    const previous = process.env.GEMINI_API_KEY
+    process.env.GEMINI_API_KEY = 'AIzaENVKEY000001'
+    try {
+      const pool = new KeyPool({ store, cooldownSeconds: 60, maxFailures: 3 })
+      assert.equal(pool.size, 1)
+      const entry = pool.acquire()
+      assert.equal(entry.id, 'env')
+      assert.equal(entry.key, 'AIzaENVKEY000001')
+      await pool.reportSuccess('env')
+      // Nothing was persisted to the key store.
+      assert.equal(store.maskedKeys().length, 0)
+    } finally {
+      if (previous === undefined) delete process.env.GEMINI_API_KEY
+      else process.env.GEMINI_API_KEY = previous
+    }
+  })
+})

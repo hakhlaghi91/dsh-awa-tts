@@ -56,6 +56,19 @@ describe('agent HTTP API', () => {
     assert.equal(health.json.status, 'ok')
     assert.equal(health.json.provider, 'gemini')
 
+    const ui = await call('GET', '/')
+    assert.equal(ui.status, 200)
+    assert.ok(ui.headers.get('content-type').startsWith('text/html'))
+    assert.ok(ui.text.includes('آوا'))
+
+    const script = await call('GET', '/assets/app.js')
+    assert.equal(script.status, 200)
+    assert.ok(script.headers.get('content-type').startsWith('text/javascript'))
+
+    const style = await call('GET', '/assets/style.css')
+    assert.equal(style.status, 200)
+    assert.ok(style.headers.get('content-type').startsWith('text/css'))
+
     const openapi = await call('GET', '/openapi.json')
     assert.equal(openapi.json.document.openapi, '3.1.0')
     assert.ok(openapi.json.document.paths['/api/jobs'])

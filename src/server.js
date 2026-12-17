@@ -1,6 +1,8 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { AwaError, statusForError, toErrorJson } from './errors.js'
 import { JobManager } from './jobs.js'
 import { buildOpenApi } from './openapi.js'
@@ -51,11 +53,21 @@ const sendJson = (response, status, payload, requestId) => {
   response.end(body)
 }
 
-const sendBinary = (response, status, buffer, contentType, fileName, requestId) => {
+const sendBinary = (
+  response,
+  status,
+  buffer,
+  contentType,
+  fileName,
+  requestId,
+  disposition = 'attachment',
+) => {
   response.writeHead(status, {
     'content-type': contentType,
     'content-length': buffer.length,
-    'content-disposition': `attachment; filename="${fileName}"`,
+    ...(disposition
+      ? { 'content-disposition': `${disposition}; filename="${fileName}"` }
+      : {}),
     'x-request-id': requestId,
     'access-control-allow-origin': '*',
   })
@@ -73,19 +85,41 @@ const keySummary = (store) => {
 }
 
 /** Build the request handler around initialized stores. */
-export function createHandler({ store, jobs, startedAt = Date.now() }) {
+export function createHandler({
+  store,
+  jobs,
+  startedAt = Date.now(),
+  publicDir = fileURLToPath(new URL('../public/', import.meta.url)),
+}) {
+  const staticFile = async (relative, contentType) => {
+    try {
+      const buffer = await readFile(join(publicDir, relative))
+      return {
+        raw: { buffer, contentType, fileName: relative, disposition: 'inline' },
+      }
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        throw new AwaError('NOT_FOUND', `Static asset "${relative}" was not found.`)
+      }
+      throw error
+    }
+  }
+
   const routes = [
     {
       method: 'GET',
       path: /^\/$/,
-      handler: () => ({
-        ok: true,
-        name: 'awa-tts-agent',
-        version: VERSION,
-        description: 'Agent-first SRT to speech service.',
-        docs: '/openapi.json',
-        api: '/api',
-      }),
+      handler: () => staticFile('index.html', 'text/html; charset=utf-8'),
+    },
+    {
+      method: 'GET',
+      path: /^\/assets\/app\.js$/,
+      handler: () => staticFile('app.js', 'text/javascript; charset=utf-8'),
+    },
+    {
+      method: 'GET',
+      path: /^\/assets\/style\.css$/,
+      handler: () => staticFile('style.css', 'text/css; charset=utf-8'),
     },
     {
       method: 'GET',
@@ -413,6 +447,7 @@ export function createHandler({ store, jobs, startedAt = Date.now() }) {
           result.raw.contentType,
           result.raw.fileName,
           requestId,
+          result.raw.disposition,
         )
       } else {
         const payload = result?.body ?? result

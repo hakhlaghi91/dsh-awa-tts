@@ -15,13 +15,31 @@ export class KeyPool {
     this.cursor = 0
   }
 
+  /**
+   * Configured keys, or a single in-memory entry from GEMINI_API_KEY when the
+   * store is empty. The environment key is never persisted or returned.
+   */
+  #entries() {
+    if (this.store.keys.length > 0) return this.store.keys
+    const envKey = process.env.GEMINI_API_KEY
+    if (!envKey) return []
+    this.envEntry ??= {
+      id: 'env',
+      label: 'GEMINI_API_KEY',
+      key: envKey,
+      state: { status: 'available', failures: 0, cooldownUntil: null, lastUsedAt: null, lastError: null },
+    }
+    return [this.envEntry]
+  }
+
   get size() {
-    return this.store.keys.length
+    return this.#entries().length
   }
 
   /** Next usable key entry, or a structured QUOTA_EXHAUSTED/NO_API_KEYS error. */
   acquire(now = Date.now()) {
-    if (this.store.keys.length === 0) {
+    const entries = this.#entries()
+    if (entries.length === 0) {
       throw new AwaError(
         'NO_API_KEYS',
         'No Gemini API key is configured.',
@@ -31,7 +49,7 @@ export class KeyPool {
         },
       )
     }
-    const usable = this.store.keys.filter(
+    const usable = entries.filter(
       (entry) =>
         entry.state.status === 'available' ||
         (entry.state.status === 'cooling' &&
@@ -39,7 +57,7 @@ export class KeyPool {
     )
     if (usable.length === 0) {
       const retryAt = Math.min(
-        ...this.store.keys.map((entry) => entry.state.cooldownUntil ?? Infinity),
+        ...entries.map((entry) => entry.state.cooldownUntil ?? Infinity),
       )
       const retryAfterSeconds = Number.isFinite(retryAt)
         ? Math.max(0, Math.ceil((retryAt - now) / 1000))
@@ -60,14 +78,14 @@ export class KeyPool {
   }
 
   async reportSuccess(id) {
-    const entry = this.store.keys.find((item) => item.id === id)
+    const entry = this.#entries().find((item) => item.id === id)
     if (!entry) return
     entry.state.status = 'available'
     entry.state.failures = 0
     entry.state.cooldownUntil = null
     entry.state.lastUsedAt = new Date().toISOString()
     entry.state.lastError = null
-    await this.store.saveKeys()
+    if (id !== 'env') await this.store.saveKeys()
   }
 
   /**
@@ -75,7 +93,7 @@ export class KeyPool {
    * @param {{ status?: number, message?: string, retryAfterSeconds?: number, permanent?: boolean }} failure
    */
   async reportFailure(id, failure = {}) {
-    const entry = this.store.keys.find((item) => item.id === id)
+    const entry = this.#entries().find((item) => item.id === id)
     if (!entry) return
     entry.state.failures = (entry.state.failures ?? 0) + 1
     entry.state.lastUsedAt = new Date().toISOString()
@@ -99,6 +117,6 @@ export class KeyPool {
       entry.state.status = 'cooling'
       entry.state.cooldownUntil = Date.now() + cooldownMs
     }
-    await this.store.saveKeys()
+    if (id !== 'env') await this.store.saveKeys()
   }
 }

@@ -1,0 +1,535 @@
+/* Awa TTS web console: plain DOM, no framework, talks to the same JSON API. */
+'use strict'
+
+const state = {
+  settings: null,
+  defaults: null,
+  keys: [],
+  jobs: [],
+  selectedJobId: null,
+  selectedJob: null,
+  health: null,
+  activeTab: 'create',
+  polling: false,
+}
+
+const $ = (selector) => document.querySelector(selector)
+
+const escapeHtml = (value) =>
+  String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+
+const formatDuration = (seconds) => {
+  if (seconds === null || seconds === undefined) return '—'
+  const total = Math.max(0, Math.round(Number(seconds)))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+const formatDate = (iso) => {
+  if (!iso) return '—'
+  try {
+    return new Date(iso).toLocaleString('fa-IR')
+  } catch {
+    return iso
+  }
+}
+
+const shortId = (id) => (id ? id.slice(0, 12) : '—')
+
+let toastTimer = null
+function toast(message, kind = 'ok') {
+  const node = $('#toast')
+  node.textContent = message
+  node.className = `toast ${kind}`
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => node.classList.add('hidden'), 5000)
+}
+
+function showError(error) {
+  console.error(error)
+  const code = error.code ? `${error.code}: ` : ''
+  toast(`${code}${error.message}`, 'bad')
+}
+
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await response.text()
+  let json = null
+  try {
+    json = JSON.parse(text)
+  } catch {
+    // non-JSON response
+  }
+  if (!response.ok || json?.ok === false) {
+    const detail = json?.error ?? {
+      code: `HTTP_${response.status}`,
+      message: text.slice(0, 300) || response.statusText,
+    }
+    const error = new Error(detail.message)
+    error.code = detail.code
+    error.details = detail.details
+    throw error
+  }
+  return json
+}
+
+/* ---------- tabs ---------- */
+
+const tabLoaders = {
+  jobs: () => loadJobs(),
+  keys: () => loadKeys(),
+  settings: () => loadSettings(),
+}
+
+function switchTab(name) {
+  state.activeTab = name
+  document.querySelectorAll('#tabs button').forEach((button) => {
+    button.classList.toggle('active', button.dataset.tab === name)
+  })
+  document.querySelectorAll('.panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === `tab-${name}`)
+  })
+  tabLoaders[name]?.().catch(showError)
+}
+
+document.querySelector('#tabs').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-tab]')
+  if (button) switchTab(button.dataset.tab)
+})
+
+/* ---------- health ---------- */
+
+async function refreshHealth() {
+  const node = $('#health')
+  try {
+    const health = await api('GET', '/api/health')
+    state.health = health
+    const provider = health.provider === 'mock' ? 'Mock' : 'Gemini'
+    node.textContent = `${provider} · ${health.jobs.running} در حال اجرا / ${health.jobs.queued} در صف · ${health.keys.available}/${health.keys.total} کلید`
+    node.className = 'pill ok'
+  } catch (error) {
+    node.textContent = 'سرور در دسترس نیست'
+    node.className = 'pill bad'
+  }
+}
+
+/* ---------- settings ---------- */
+
+const SETTING_META = {
+  model: { label: 'مدل TTS', hint: 'مثلاً gemini-3.8-flash-tts یا gemini-2.5-flash-preview-tts' },
+  voice: { label: 'صدا (Voice)', hint: 'نام صدای پیش‌ساختهٔ Gemini مثل Kore، Puck، Charon' },
+  stylePrompt: { label: 'پرامپت سبک/لحن', hint: 'دستور بازیگری که قبل از متن به مدل داده می‌شود', textarea: true },
+  apiBase: { label: 'آدرس پایهٔ API', hint: 'برای پروکسی یا تست قابل تغییر است' },
+  targetChunkSeconds: { label: 'هدف طول هر چانک (ثانیه)', hint: 'کوچک‌تر = هم‌ترازی دقیق‌تر، اما درخواست بیشتر', min: 10, max: 480 },
+  maxChunkChars: { label: 'حداکثر کاراکتر هر چانک', hint: 'سقف سخت متن در هر درخواست', min: 200, max: 8000 },
+  charsPerSecond: { label: 'سرعت خواندن (کاراکتر/ثانیه)', hint: 'برای تخمین مدت گفتار', min: 4, max: 40 },
+  sampleRate: { label: 'نرخ نمونه‌برداری خروجی', hint: 'هرتز؛ ۲۴۰۰۰ پیش‌فرض', min: 8000, max: 48000 },
+  maxTimeStretch: { label: 'حداکثر تغییر سرعت', hint: '۰.۲۵ یعنی تا ۲۵٪ بدون تغییر تن صدا', min: 0, max: 0.5, step: 0.05 },
+  requestTimeoutSeconds: { label: 'مهلت هر درخواست (ثانیه)', hint: 'پس از آن درخواست لغو می‌شود', min: 10, max: 900 },
+  retryPerKey: { label: 'تلاش مجدد به ازای هر کلید', hint: 'قبل از رفتن به کلید بعدی', min: 0, max: 5 },
+  keyCooldownSeconds: { label: 'مهلت استراحت کلید (ثانیه)', hint: 'پس از خطای سهمیه', min: 0, max: 3600 },
+  maxKeyFailures: { label: 'حد شکست کلید', hint: 'پس از این تعداد خطا کلید exhausted می‌شود', min: 1, max: 100 },
+  concurrency: { label: 'هم‌زمانی کارها', hint: 'چند job همزمان پردازش شود', min: 1, max: 4 },
+  mock: { label: 'حالت آزمایشی (mock)', hint: 'بدون تماس با Gemini، صدای مصنوعی تولید می‌شود' },
+  keepJobAudio: { label: 'نگه‌داشتن فایل صوتی کارها' },
+  logLimit: { label: 'حد لاگ هر کار', min: 100, max: 100000 },
+}
+
+async function loadSettings() {
+  const response = await api('GET', '/api/settings')
+  state.settings = response.settings
+  state.defaults = response.defaults
+  renderSettings()
+}
+
+function renderSettings() {
+  const form = $('#settingsForm')
+  form.innerHTML = ''
+  for (const [name, value] of Object.entries(state.settings)) {
+    const meta = SETTING_META[name] ?? {}
+    const wrapper = document.createElement('div')
+    wrapper.className = 'setting'
+    const label = document.createElement('label')
+    label.textContent = meta.label ?? name
+    label.htmlFor = `setting-${name}`
+    wrapper.append(label)
+
+    let input
+    if (typeof value === 'boolean') {
+      input = document.createElement('input')
+      input.type = 'checkbox'
+      input.checked = value
+    } else if (typeof value === 'number') {
+      input = document.createElement('input')
+      input.type = 'number'
+      input.value = value
+      if (meta.min !== undefined) input.min = meta.min
+      if (meta.max !== undefined) input.max = meta.max
+      input.step = meta.step ?? (Number.isInteger(value) ? 1 : 'any')
+    } else if (meta.textarea) {
+      input = document.createElement('textarea')
+      input.rows = 3
+      input.value = value
+    } else {
+      input = document.createElement('input')
+      input.type = 'text'
+      input.value = value
+    }
+    input.id = `setting-${name}`
+    input.dataset.setting = name
+    input.dataset.kind = typeof value
+    wrapper.append(input)
+    if (meta.hint) {
+      const hint = document.createElement('div')
+      hint.className = 'hint'
+      hint.textContent = meta.hint
+      wrapper.append(hint)
+    }
+    wrapper.insertAdjacentHTML(
+      'beforeend',
+      `<div class="default">پیش‌فرض: ${escapeHtml(JSON.stringify(state.defaults?.[name]))}</div>`,
+    )
+    form.append(wrapper)
+  }
+}
+
+function collectSettings() {
+  const patch = {}
+  document.querySelectorAll('#settingsForm [data-setting]').forEach((input) => {
+    const name = input.dataset.setting
+    if (input.dataset.kind === 'boolean') patch[name] = input.checked
+    else if (input.dataset.kind === 'number') patch[name] = Number(input.value)
+    else patch[name] = input.value
+  })
+  return patch
+}
+
+$('#saveSettings').addEventListener('click', async () => {
+  try {
+    const response = await api('PATCH', '/api/settings', collectSettings())
+    state.settings = response.settings
+    $('#settingsStatus').textContent = 'ذخیره شد.'
+    toast('تنظیمات ذخیره شد', 'ok')
+    refreshHealth()
+  } catch (error) {
+    $('#settingsStatus').textContent = error.message
+    showError(error)
+  }
+})
+
+$('#resetSettings').addEventListener('click', async () => {
+  try {
+    const response = await api('DELETE', '/api/settings')
+    state.settings = response.settings
+    renderSettings()
+    $('#settingsStatus').textContent = 'به پیش‌فرض بازگشت.'
+    toast('تنظیمات به پیش‌فرض برگشت', 'ok')
+    refreshHealth()
+  } catch (error) {
+    showError(error)
+  }
+})
+
+/* ---------- keys ---------- */
+
+async function loadKeys() {
+  const response = await api('GET', '/api/keys')
+  state.keys = response.keys
+  renderKeys()
+}
+
+function renderKeys() {
+  const list = $('#keyList')
+  if (state.keys.length === 0) {
+    list.innerHTML = '<p class="muted">هنوز کلیدی اضافه نشده است. برای درای‌ران می‌توانید <code>mock</code> را در تنظیمات روشن کنید.</p>'
+    return
+  }
+  list.innerHTML = state.keys
+    .map(
+      (key) => `
+      <div class="list-item">
+        <div class="title">
+          <span><code>${escapeHtml(key.masked)}</code> ${key.label ? `· ${escapeHtml(key.label)}` : ''}</span>
+          <span class="badge ${escapeHtml(key.state.status)}">${escapeHtml(key.state.status)}</span>
+        </div>
+        <div class="sub">
+          خطاها: ${Number(key.state.failures) || 0}
+          ${key.state.cooldownUntil ? ` · استراحت تا: ${escapeHtml(formatDate(new Date(key.state.cooldownUntil).toISOString()))}` : ''}
+          ${key.state.lastError ? ` · آخرین خطا: ${escapeHtml(key.state.lastError.status ?? '')} ${escapeHtml((key.state.lastError.message ?? '').slice(0, 80))}` : ''}
+        </div>
+        <div class="actions">
+          <button class="btn small ghost" data-key-action="reset" data-id="${escapeHtml(key.id)}">ریست</button>
+          <button class="btn small danger" data-key-action="remove" data-id="${escapeHtml(key.id)}">حذف</button>
+        </div>
+      </div>`,
+    )
+    .join('')
+}
+
+$('#keyList').addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-key-action]')
+  if (!button) return
+  try {
+    if (button.dataset.keyAction === 'remove') {
+      await api('DELETE', `/api/keys/${encodeURIComponent(button.dataset.id)}`)
+      toast('کلید حذف شد', 'ok')
+    } else {
+      await api('POST', `/api/keys/${encodeURIComponent(button.dataset.id)}/reset`)
+      toast('کلید ریست شد', 'ok')
+    }
+    await loadKeys()
+    refreshHealth()
+  } catch (error) {
+    showError(error)
+  }
+})
+
+$('#addKey').addEventListener('click', async () => {
+  const key = $('#keyValue').value.trim()
+  if (!key) {
+    toast('مقدار کلید را وارد کنید', 'bad')
+    return
+  }
+  try {
+    await api('POST', '/api/keys', { key, label: $('#keyLabel').value.trim() || undefined })
+    $('#keyValue').value = ''
+    $('#keyLabel').value = ''
+    toast('کلید اضافه شد', 'ok')
+    await loadKeys()
+    refreshHealth()
+  } catch (error) {
+    showError(error)
+  }
+})
+
+/* ---------- create job ---------- */
+
+$('#srtFile').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0]
+  if (!file) return
+  $('#srtText').value = await file.text()
+  if (!$('#jobName').value) $('#jobName').value = file.name.replace(/\.(srt|txt)$/i, '')
+})
+
+$('#overrideChunk').addEventListener('change', (event) => {
+  $('#chunkSeconds').disabled = !event.target.checked
+})
+
+const jobSettingsOverride = () => {
+  if (!$('#overrideChunk').checked) return undefined
+  return { targetChunkSeconds: Number($('#chunkSeconds').value) }
+}
+
+$('#previewChunks').addEventListener('click', async () => {
+  const srt = $('#srtText').value
+  if (!srt.trim()) {
+    toast('اول یک فایل SRT بده یا متنش را بچسبان', 'bad')
+    return
+  }
+  try {
+    const response = await api('POST', '/api/srt/chunk', {
+      srt,
+      settings: jobSettingsOverride(),
+    })
+    const preview = $('#chunkPreview')
+    preview.classList.remove('hidden')
+    preview.textContent = JSON.stringify(
+      { chunkCount: response.chunkCount, chunks: response.chunks },
+      null,
+      2,
+    )
+  } catch (error) {
+    showError(error)
+  }
+})
+
+$('#createJob').addEventListener('click', async () => {
+  const srt = $('#srtText').value
+  if (!srt.trim()) {
+    toast('اول یک فایل SRT بده یا متنش را بچسبان', 'bad')
+    return
+  }
+  const button = $('#createJob')
+  button.disabled = true
+  $('#createStatus').textContent = 'در حال ساخت…'
+  try {
+    const response = await api('POST', '/api/jobs', {
+      srt,
+      name: $('#jobName').value.trim() || undefined,
+      settings: jobSettingsOverride(),
+    })
+    $('#createStatus').textContent = ''
+    toast(`کار ${shortId(response.job.id)} ساخته شد`, 'ok')
+    switchTab('jobs')
+    await loadJobs()
+    await selectJob(response.job.id)
+  } catch (error) {
+    $('#createStatus').textContent = ''
+    showError(error)
+  } finally {
+    button.disabled = false
+  }
+})
+
+/* ---------- jobs ---------- */
+
+async function loadJobs() {
+  const response = await api('GET', '/api/jobs?limit=50')
+  state.jobs = response.jobs
+  renderJobs()
+}
+
+function renderJobs() {
+  const list = $('#jobList')
+  if (state.jobs.length === 0) {
+    list.innerHTML = '<p class="muted">هنوز کاری ساخته نشده است.</p>'
+    return
+  }
+  list.innerHTML = state.jobs
+    .map(
+      (job) => `
+      <div class="list-item ${job.id === state.selectedJobId ? 'selected' : ''}" data-job-id="${escapeHtml(job.id)}">
+        <div class="title">
+          <span>${escapeHtml(job.name)}</span>
+          <span class="badge ${escapeHtml(job.status)}">${escapeHtml(job.status)}</span>
+        </div>
+        <div class="sub">
+          ${escapeHtml(shortId(job.id))} · ${job.progress.chunksDone}/${job.progress.chunksTotal} چانک
+          ${job.result ? ` · ${formatDuration(job.result.durationSeconds)}` : ''}
+          ${job.errorCount ? ` · ${job.errorCount} خطا` : ''}
+        </div>
+      </div>`,
+    )
+    .join('')
+}
+
+$('#jobList').addEventListener('click', (event) => {
+  const item = event.target.closest('[data-job-id]')
+  if (item) selectJob(item.dataset.jobId).catch(showError)
+})
+
+async function selectJob(id) {
+  state.selectedJobId = id
+  renderJobs()
+  await loadJobDetail()
+}
+
+async function loadJobDetail() {
+  if (!state.selectedJobId) return
+  const response = await api('GET', `/api/jobs/${encodeURIComponent(state.selectedJobId)}`)
+  state.selectedJob = response.job
+  renderJobDetail(response.job)
+}
+
+function renderJobDetail(job) {
+  const container = $('#jobDetail')
+  const terminal = ['succeeded', 'failed', 'cancelled'].includes(job.status)
+  const errors = job.errors ?? []
+  const logs = (job.logs ?? []).slice(-15)
+  container.innerHTML = `
+    <div class="row space">
+      <div>
+        <h2>${escapeHtml(job.name)}</h2>
+        <div class="muted small"><code>${escapeHtml(job.id)}</code> · ${escapeHtml(job.provider)}</div>
+      </div>
+      <span class="badge ${escapeHtml(job.status)}">${escapeHtml(job.status)}</span>
+    </div>
+    <div class="progress"><div style="width:${Number(job.progress?.percent) || 0}%"></div></div>
+    <div class="muted small">
+      مرحله: ${escapeHtml(job.progress?.stage ?? '—')} ·
+      ${Number(job.progress?.chunksDone) || 0}/${Number(job.progress?.chunksTotal) || 0} چانک ·
+      ${Number(job.progress?.percent) || 0}٪
+    </div>
+    <div class="meta">
+      <div class="meta-item"><b>زمان ساخت</b>${escapeHtml(formatDate(job.createdAt))}</div>
+      <div class="meta-item"><b>شروع</b>${escapeHtml(formatDate(job.startedAt))}</div>
+      <div class="meta-item"><b>پایان</b>${escapeHtml(formatDate(job.finishedAt))}</div>
+      <div class="meta-item"><b>مدت خروجی</b>${job.result ? formatDuration(job.result.durationSeconds) : '—'}</div>
+      <div class="meta-item"><b>حجم</b>${job.result ? `${Math.round(job.result.bytes / 1024)} KB` : '—'}</div>
+      <div class="meta-item"><b>خطاها</b>${errors.length}</div>
+    </div>
+    ${errors
+      .map(
+        (error) => `
+      <div class="error-box">
+        <code>${escapeHtml(error.code)}</code> ${escapeHtml(error.message)}
+        ${error.details && Object.keys(error.details).length ? `<pre class="code">${escapeHtml(JSON.stringify(error.details, null, 2))}</pre>` : ''}
+      </div>`,
+      )
+      .join('')}
+    ${
+      job.result
+        ? `<h3>صوت نهایی</h3>
+           <audio controls preload="none" src="/api/jobs/${encodeURIComponent(job.id)}/audio"></audio>
+           <div class="actions">
+             <a class="btn small" download href="/api/jobs/${encodeURIComponent(job.id)}/audio">دانلود WAV</a>
+           </div>`
+        : ''
+    }
+    <div class="actions">
+      ${!terminal ? `<button class="btn small ghost" data-job-action="cancel" data-id="${escapeHtml(job.id)}">لغو کار</button>` : ''}
+      ${terminal ? `<button class="btn small danger" data-job-action="delete" data-id="${escapeHtml(job.id)}">حذف کار</button>` : ''}
+      <button class="btn small ghost" data-job-action="refresh" data-id="${escapeHtml(job.id)}">به‌روزرسانی</button>
+    </div>
+    <details ${logs.length ? '' : 'hidden'}>
+      <summary class="muted small">لاگ‌های اخیر (${logs.length})</summary>
+      <pre class="code">${escapeHtml(logs.map((entry) => `${entry.at}  ${entry.level.toUpperCase()}  ${entry.message}${entry.data ? `  ${JSON.stringify(entry.data)}` : ''}`).join('\n'))}</pre>
+    </details>
+  `
+}
+
+$('#jobDetail').addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-job-action]')
+  if (!button) return
+  const id = button.dataset.id
+  try {
+    if (button.dataset.jobAction === 'cancel') {
+      await api('POST', `/api/jobs/${encodeURIComponent(id)}/cancel`)
+      toast('درخواست لغو ارسال شد', 'ok')
+    } else if (button.dataset.jobAction === 'delete') {
+      await api('DELETE', `/api/jobs/${encodeURIComponent(id)}`)
+      toast('کار حذف شد', 'ok')
+      state.selectedJobId = null
+      state.selectedJob = null
+      $('#jobDetail').innerHTML = '<p class="muted">یک کار را از فهرست انتخاب کنید.</p>'
+      await loadJobs()
+      return
+    }
+    await loadJobs()
+    await loadJobDetail()
+  } catch (error) {
+    showError(error)
+  }
+})
+
+$('#refreshJobs').addEventListener('click', () => loadJobs().catch(showError))
+
+/* ---------- polling ---------- */
+
+setInterval(async () => {
+  if (document.hidden || state.polling) return
+  state.polling = true
+  try {
+    refreshHealth()
+    if (state.activeTab === 'jobs') {
+      await loadJobs()
+      if (state.selectedJobId) await loadJobDetail()
+    }
+  } catch (error) {
+    // transient polling failures stay quiet
+  } finally {
+    state.polling = false
+  }
+}, 3000)
+
+refreshHealth()
