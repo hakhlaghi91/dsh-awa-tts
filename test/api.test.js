@@ -69,6 +69,16 @@ describe('agent HTTP API', () => {
     assert.equal(style.status, 200)
     assert.ok(style.headers.get('content-type').startsWith('text/css'))
 
+    const providers = await call('GET', '/api/providers')
+    assert.equal(providers.json.models.length, 4)
+    assert.equal(providers.json.voices.length, 30)
+    assert.ok(providers.json.models.some((model) => model.id === 'gemini-3.8-flash-tts'))
+    assert.ok(providers.json.voices.some((voice) => voice.id === 'Kore' && voice.gender === 'f'))
+
+    const font = await call('GET', '/assets/fonts/Vazirmatn.woff2')
+    assert.equal(font.status, 200)
+    assert.ok(font.headers.get('content-type').startsWith('font/woff2'))
+
     const openapi = await call('GET', '/openapi.json')
     assert.equal(openapi.json.document.openapi, '3.1.0')
     assert.ok(openapi.json.document.paths['/api/jobs'])
@@ -189,6 +199,26 @@ describe('agent HTTP API', () => {
     const removed = await call('DELETE', `/api/jobs/${id}`)
     assert.equal(removed.status, 200)
     assert.equal((await call('GET', `/api/jobs/${id}`)).status, 404)
+  })
+
+  it('refuses audio download when keepJobAudio is disabled', async () => {
+    const created = await call('POST', '/api/jobs', {
+      srt: SRT,
+      settings: { keepJobAudio: false },
+    })
+    const id = created.json.job.id
+    let job
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      job = (await call('GET', `/api/jobs/${id}`)).json.job
+      if (['succeeded', 'failed', 'cancelled'].includes(job.status)) break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.equal(job.status, 'succeeded')
+    assert.equal(job.result.keptOnDisk, false)
+    const audio = await call('GET', `/api/jobs/${id}/audio`)
+    assert.equal(audio.status, 409)
+    assert.equal(audio.json.error.code, 'JOB_NOT_READY')
+    await call('DELETE', `/api/jobs/${id}`)
   })
 
   it('returns unknown routes as JSON 404', async () => {

@@ -83,3 +83,25 @@ test('timeline mixes placements without overflow and honors ensure()', () => {
   assert.equal(pcm[2], 5000)
   assert.equal(pcm[3], 0)
 })
+
+test('downmixes stereo WAV to mono', () => {
+  const header = Buffer.from(encodeWav(new Int16Array(0), 24000).subarray(0, 44))
+  const frames = [
+    [100, 300],
+    [200, 400],
+    [-100, 100],
+  ]
+  const data = Buffer.alloc(frames.length * 4)
+  frames.forEach(([left, right], index) => {
+    data.writeInt16LE(left, index * 4)
+    data.writeInt16LE(right, index * 4 + 2)
+  })
+  header.writeUInt16LE(2, 22) // stereo
+  header.writeUInt32LE(24000 * 4, 28) // byte rate
+  header.writeUInt16LE(4, 32) // block align
+  header.writeUInt32LE(data.length, 40)
+  header.writeUInt32LE(36 + data.length, 4)
+  const decoded = decodeWav(Buffer.concat([header, data]))
+  assert.equal(decoded.sampleRate, 24000)
+  assert.deepEqual([...decoded.pcm], [200, 300, 0])
+})

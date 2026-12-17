@@ -9,8 +9,10 @@ const state = {
   selectedJobId: null,
   selectedJob: null,
   health: null,
+  catalog: null,
   activeTab: 'create',
   polling: false,
+  detailSignature: null,
 }
 
 const $ = (selector) => document.querySelector(selector)
@@ -115,7 +117,7 @@ async function refreshHealth() {
     const health = await api('GET', '/api/health')
     state.health = health
     const provider = health.provider === 'mock' ? 'Mock' : 'Gemini'
-    node.textContent = `${provider} · ${health.jobs.running} در حال اجرا / ${health.jobs.queued} در صف · ${health.keys.available}/${health.keys.total} کلید`
+    node.textContent = `${provider} · صف ${health.jobs.queued} · کلید ${health.keys.available}/${health.keys.total}`
     node.className = 'pill ok'
   } catch (error) {
     node.textContent = 'سرور در دسترس نیست'
@@ -146,10 +148,55 @@ const SETTING_META = {
 }
 
 async function loadSettings() {
-  const response = await api('GET', '/api/settings')
+  const [response] = await Promise.all([
+    api('GET', '/api/settings'),
+    ensureCatalog(),
+  ])
   state.settings = response.settings
   state.defaults = response.defaults
   renderSettings()
+  refreshQuickSelects()
+}
+
+/* ---------- model/voice catalog ---------- */
+
+async function ensureCatalog() {
+  if (state.catalog) return state.catalog
+  const response = await api('GET', '/api/providers')
+  state.catalog = { models: response.models ?? [], voices: response.voices ?? [] }
+  return state.catalog
+}
+
+function fillModelSelect(select, value) {
+  select.innerHTML = (state.catalog?.models ?? [])
+    .map(
+      (model) =>
+        `<option value="${escapeHtml(model.id)}" title="${escapeHtml(model.hint)}">${escapeHtml(model.label)}</option>`,
+    )
+    .join('')
+  if (value) select.value = value
+}
+
+function fillVoiceSelect(select, value) {
+  const voices = state.catalog?.voices ?? []
+  const options = (list) =>
+    list
+      .map(
+        (voice) =>
+          `<option value="${escapeHtml(voice.id)}">${escapeHtml(voice.id)} · ${escapeHtml(voice.mood)}</option>`,
+      )
+      .join('')
+  select.innerHTML = `
+    <optgroup label="صدای زن">${options(voices.filter((voice) => voice.gender === 'f'))}</optgroup>
+    <optgroup label="صدای مرد">${options(voices.filter((voice) => voice.gender === 'm'))}</optgroup>
+  `
+  if (value) select.value = value
+}
+
+function refreshQuickSelects() {
+  if (!state.settings || !state.catalog) return
+  fillModelSelect($('#quickModel'), state.settings.model)
+  fillVoiceSelect($('#quickVoice'), state.settings.voice)
 }
 
 function renderSettings() {
@@ -176,10 +223,17 @@ function renderSettings() {
       if (meta.min !== undefined) input.min = meta.min
       if (meta.max !== undefined) input.max = meta.max
       input.step = meta.step ?? (Number.isInteger(value) ? 1 : 'any')
+    } else if (name === 'model') {
+      input = document.createElement('select')
+      fillModelSelect(input, value)
+    } else if (name === 'voice') {
+      input = document.createElement('select')
+      fillVoiceSelect(input, value)
     } else if (meta.textarea) {
       input = document.createElement('textarea')
       input.rows = 3
       input.value = value
+      input.classList.add('rtl')
     } else {
       input = document.createElement('input')
       input.type = 'text'
@@ -220,6 +274,7 @@ $('#saveSettings').addEventListener('click', async () => {
     state.settings = response.settings
     $('#settingsStatus').textContent = 'ذخیره شد.'
     toast('تنظیمات ذخیره شد', 'ok')
+    refreshQuickSelects()
     refreshHealth()
   } catch (error) {
     $('#settingsStatus').textContent = error.message
@@ -234,6 +289,7 @@ $('#resetSettings').addEventListener('click', async () => {
     renderSettings()
     $('#settingsStatus').textContent = 'به پیش‌فرض بازگشت.'
     toast('تنظیمات به پیش‌فرض برگشت', 'ok')
+    refreshQuickSelects()
     refreshHealth()
   } catch (error) {
     showError(error)
@@ -326,8 +382,13 @@ $('#overrideChunk').addEventListener('change', (event) => {
 })
 
 const jobSettingsOverride = () => {
-  if (!$('#overrideChunk').checked) return undefined
-  return { targetChunkSeconds: Number($('#chunkSeconds').value) }
+  const overrides = {}
+  if ($('#overrideChunk').checked) {
+    overrides.targetChunkSeconds = Number($('#chunkSeconds').value)
+  }
+  if ($('#quickModel').value) overrides.model = $('#quickModel').value
+  if ($('#quickVoice').value) overrides.voice = $('#quickVoice').value
+  return Object.keys(overrides).length > 0 ? overrides : undefined
 }
 
 $('#previewChunks').addEventListener('click', async () => {
@@ -420,18 +481,30 @@ $('#jobList').addEventListener('click', (event) => {
 
 async function selectJob(id) {
   state.selectedJobId = id
+  state.detailSignature = null
   renderJobs()
-  await loadJobDetail()
+  await loadJobDetail(true)
 }
 
-async function loadJobDetail() {
+async function loadJobDetail(force = false) {
   if (!state.selectedJobId) return
   const response = await api('GET', `/api/jobs/${encodeURIComponent(state.selectedJobId)}`)
   state.selectedJob = response.job
-  renderJobDetail(response.job)
+  renderJobDetail(response.job, force)
 }
 
-function renderJobDetail(job) {
+function renderJobDetail(job, force = false) {
+  const signature = [
+    job.status,
+    job.progress?.chunksDone,
+    job.progress?.percent,
+    job.errors?.length,
+    job.logs?.length,
+    job.result?.bytes,
+  ].join('|')
+  // Re-rendering would recreate the <audio> element and stop playback.
+  if (!force && signature === state.detailSignature) return
+  state.detailSignature = signature
   const container = $('#jobDetail')
   const terminal = ['succeeded', 'failed', 'cancelled'].includes(job.status)
   const errors = job.errors ?? []
@@ -468,7 +541,7 @@ function renderJobDetail(job) {
       )
       .join('')}
     ${
-      job.result
+      job.result && job.result.keptOnDisk !== false
         ? `<h3>صوت نهایی</h3>
            <audio controls preload="none" src="/api/jobs/${encodeURIComponent(job.id)}/audio"></audio>
            <div class="actions">
@@ -501,12 +574,13 @@ $('#jobDetail').addEventListener('click', async (event) => {
       toast('کار حذف شد', 'ok')
       state.selectedJobId = null
       state.selectedJob = null
+      state.detailSignature = null
       $('#jobDetail').innerHTML = '<p class="muted">یک کار را از فهرست انتخاب کنید.</p>'
       await loadJobs()
       return
     }
     await loadJobs()
-    await loadJobDetail()
+    await loadJobDetail(true)
   } catch (error) {
     showError(error)
   }
@@ -533,3 +607,4 @@ setInterval(async () => {
 }, 3000)
 
 refreshHealth()
+loadSettings().catch(() => {})

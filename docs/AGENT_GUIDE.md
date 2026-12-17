@@ -82,10 +82,11 @@ curl -s -o out.wav $BASE/api/jobs/$JOB/audio
 
 | Method | Path | Result |
 |---|---|---|
+| GET | `/` | Persian web console (HTML, for humans) |
 | GET | `/api` | Endpoint list, conventions, version |
 | GET | `/openapi.json` | OpenAPI 3.1 document |
 | GET | `/api/health` | Uptime, queue, key counts, active provider |
-| GET | `/api/providers` | `gemini` and `mock` provider descriptions |
+| GET | `/api/providers` | Providers plus the `models` (4) and `voices` (30) catalogs |
 
 `GET /api/health` example:
 
@@ -175,7 +176,7 @@ jq -Rs '{srt: ., name: "episode 1", settings: {targetChunkSeconds: 240}}' subs.s
 | DELETE | `/api/jobs/{id}` | Finished jobs only; removes files |
 | GET | `/api/jobs/{id}/errors` | Structured per-job errors |
 | GET | `/api/jobs/{id}/logs?limit=&offset=` | Paged from newest backwards |
-| GET | `/api/jobs/{id}/audio` | `audio/wav` download; `409 JOB_NOT_READY` |
+| GET | `/api/jobs/{id}/audio` | `audio/wav` download; `409 JOB_NOT_READY` if unfinished or `keepJobAudio=false` |
 | POST | `/api/jobs/{id}/cancel` | Queued or running jobs |
 
 ### SRT utilities (no job, no API cost)
@@ -194,8 +195,8 @@ Use `/api/srt/chunk` before a real run to predict request count and quota use.
 
 | Name | Type | Default | Range | Effect |
 |---|---|---|---|---|
-| `model` | string | `gemini-3.8-flash-tts` | non-empty | TTS model |
-| `voice` | string | `Kore` | non-empty | Prebuilt voice name |
+| `model` | string | `gemini-3.8-flash-tts` | non-empty | TTS model; known ids come from `GET /api/providers` |
+| `voice` | string | `Kore` | non-empty | Prebuilt voice name; 30 known voices come from `GET /api/providers` |
 | `stylePrompt` | string | `""` | ≤ 2000 | Acting/style instruction prepended to text |
 | `apiBase` | URL | Gemini v1beta | http(s) | REST base (proxy/test) |
 | `targetChunkSeconds` | number | `240` | 10–480 | Soft chunk length; lower = tighter sync, more requests |
@@ -345,6 +346,7 @@ assembly, WAV) runs without keys or network. Turn it off before real use.
 | `GEMINI_HTTP_ERROR` 400 | Wrong model/voice for the key | Check `details.message`; use `gemini-3.8-flash-tts` |
 | Audio is garbled/noisy | Unsupported audio MIME from provider | Supported: `audio/wav`, `audio/L16`, `audio/pcm` |
 | Output shorter than expected | Last subtitle ends early | Expected: output covers subtitle end |
+| Audio endpoint `409` after success | `keepJobAudio=false` | Enable it and rerun |
 | `AUDIO_TRIMMED` errors | Chunks too dense for their span | Lower `targetChunkSeconds`, raise `maxTimeStretch` |
 | Job stuck in `running` after restart | Process died | It is marked `failed` with `SERVER_RESTARTED` on next boot |
 | `404` on `/` | Old build without the UI | Update to a version that ships `public/` |

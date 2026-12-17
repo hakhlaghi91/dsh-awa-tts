@@ -66,7 +66,8 @@ The server ships a small RTL Persian console at `/` with no build step:
 - **کارها** — live progress, structured errors, logs, audio player/download,
   cancel and delete.
 - **کلیدها** — add/remove/reset Gemini keys with masked display and health.
-- **تنظیمات** — every setting editable, with defaults and reset.
+- **تنظیمات** — every setting editable, with defaults and reset. Model (4 TTS
+  models) and voice (30 Gemini voices, grouped by gender) are dropdowns.
 - **راهنما** — quick start and API hints.
 
 It is served by the same Node process, so there is nothing to deploy
@@ -82,7 +83,7 @@ desired.)
 | GET | `/api` | Capability index and conventions |
 | GET | `/openapi.json` | OpenAPI 3.1 contract |
 | GET | `/api/health` | Server, job queue and key health |
-| GET | `/api/providers` | `gemini` (remote) and `mock` (local) |
+| GET | `/api/providers` | `gemini` (remote) and `mock` (local), plus model/voice catalogs |
 | GET/PATCH/DELETE | `/api/settings` | Read, update any subset, reset |
 | GET/POST | `/api/keys` | List masked keys / add one |
 | DELETE | `/api/keys/{id}` | Remove a key |

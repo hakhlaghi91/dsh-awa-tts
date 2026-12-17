@@ -9,6 +9,7 @@ import { buildOpenApi } from './openapi.js'
 import { SettingsStore, DEFAULT_SETTINGS } from './settings.js'
 import { parseSrt } from './srt.js'
 import { chunkCues, summarizeChunks } from './chunker.js'
+import { TTS_MODELS, VOICES } from './catalog.js'
 
 const VERSION = '0.1.0'
 const BODY_LIMIT = 20 * 1024 * 1024
@@ -76,11 +77,21 @@ const sendBinary = (
 
 const keySummary = (store) => {
   const keys = store.maskedKeys()
+  if (keys.length === 0 && process.env.GEMINI_API_KEY) {
+    return {
+      total: 1,
+      available: 1,
+      cooling: 0,
+      exhausted: 0,
+      source: 'GEMINI_API_KEY',
+    }
+  }
   return {
     total: keys.length,
     available: keys.filter((key) => key.state.status === 'available').length,
     cooling: keys.filter((key) => key.state.status === 'cooling').length,
     exhausted: keys.filter((key) => key.state.status === 'exhausted').length,
+    source: 'store',
   }
 }
 
@@ -120,6 +131,11 @@ export function createHandler({
       method: 'GET',
       path: /^\/assets\/style\.css$/,
       handler: () => staticFile('style.css', 'text/css; charset=utf-8'),
+    },
+    {
+      method: 'GET',
+      path: /^\/assets\/fonts\/Vazirmatn\.woff2$/,
+      handler: () => staticFile('fonts/Vazirmatn.woff2', 'font/woff2'),
     },
     {
       method: 'GET',
@@ -196,6 +212,9 @@ export function createHandler({
           },
         ],
         active: store.get().mock ? 'mock' : 'gemini',
+        models: TTS_MODELS,
+        voices: VOICES,
+        defaults: { model: DEFAULT_SETTINGS.model, voice: DEFAULT_SETTINGS.voice },
       }),
     },
     {
@@ -340,7 +359,19 @@ export function createHandler({
       path: /^\/api\/jobs\/([^/]+)\/audio$/,
       handler: async ({ params }) => {
         const path = jobs.audioPath(params[0])
-        const buffer = await readFile(path)
+        let buffer
+        try {
+          buffer = await readFile(path)
+        } catch (error) {
+          if (error.code === 'ENOENT') {
+            throw new AwaError(
+              'NOT_FOUND',
+              `The audio file for job "${params[0]}" is missing on disk.`,
+              { jobId: params[0] },
+            )
+          }
+          throw error
+        }
         return {
           raw: {
             buffer,

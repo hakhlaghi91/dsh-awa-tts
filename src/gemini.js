@@ -39,12 +39,23 @@ function classifyFailure(status, bodyText, headers) {
     // keep the raw snippet
   }
   const retryAfterSeconds = parseRetryAfter(headers)
-  if (status === 429 || (status === 403 && QUOTA_HINTS.test(message))) {
+  if (
+    status === 429 ||
+    ((status === 400 || status === 403) && QUOTA_HINTS.test(message))
+  ) {
     return new AwaError('KEY_FAILURE', 'Gemini rate limit or quota reached.', {
       status,
       message,
       retryAfterSeconds,
       permanent: false,
+    })
+  }
+  if (status === 400 && AUTH_HINTS.test(message)) {
+    return new AwaError('KEY_FAILURE', 'Gemini rejected this API key.', {
+      status,
+      message,
+      retryAfterSeconds,
+      permanent: true,
     })
   }
   if (status === 401 || status === 403) {
@@ -125,7 +136,7 @@ export class GeminiTtsProvider {
     const base = settings.apiBase.replace(/\/+$/, '')
     const url = `${base}/models/${encodeURIComponent(settings.model)}:generateContent`
     const prompt = settings.stylePrompt
-      ? `${settings.stylePrompt}\n\n${text}`
+      ? `${settings.stylePrompt}\n\nDo not read this instruction aloud. Read only the transcript below, applying the delivery note above.\n\nTRANSCRIPT:\n${text}`
       : text
     const body = {
       contents: [{ role: 'user', parts: [{ text: prompt }] }],

@@ -179,9 +179,10 @@ const commandJobs = async (action, positional, flags) => {
       process.exitCode = 1
       return
     }
+    const buffer = Buffer.from(await response.arrayBuffer())
     const out = flags.out ?? `awa-${id}.wav`
-    await writeFile(out, Buffer.from(await response.arrayBuffer()))
-    return print({ ok: true, savedTo: out, bytes: (await readFile(out)).length })
+    await writeFile(out, buffer)
+    return print({ ok: true, savedTo: out, bytes: buffer.length })
   }
   throw new Error(`Unknown jobs action "${action}" (list|create|get|errors|logs|cancel|delete|audio)`)
 }
@@ -204,6 +205,7 @@ const commandSrt = async (action, flags) => {
 
 const main = async () => {
   const { positional, flags } = parseArgs(process.argv.slice(2))
+  if (typeof flags.url === 'string') process.env.AWA_URL = flags.url
   const [command, action, ...rest] = positional
   if (!command || command === 'help' || flags.help) {
     print({

@@ -44,6 +44,8 @@ export function decodeWav(buffer) {
   }
   let offset = 12
   let sampleRate = 0
+  let channels = 1
+  let bitsPerSample = 16
   let dataOffset = -1
   let dataLength = 0
   while (offset + 8 <= buffer.length) {
@@ -51,7 +53,9 @@ export function decodeWav(buffer) {
     const size = buffer.readUInt32LE(offset + 4)
     const body = offset + 8
     if (id === 'fmt ') {
+      channels = buffer.readUInt16LE(body + 2)
       sampleRate = buffer.readUInt32LE(body + 4)
+      bitsPerSample = buffer.readUInt16LE(body + 14)
     } else if (id === 'data') {
       dataOffset = body
       dataLength = Math.min(size, buffer.length - body)
@@ -60,9 +64,22 @@ export function decodeWav(buffer) {
     offset = body + size + (size % 2)
   }
   if (dataOffset < 0) throw new Error('WAV file has no data chunk')
-  const pcm = new Int16Array(Math.floor(dataLength / 2))
-  for (let i = 0; i < pcm.length; i += 1) {
-    pcm[i] = buffer.readInt16LE(dataOffset + i * 2)
+  if (bitsPerSample !== 16) {
+    throw new Error(`Unsupported WAV bit depth ${bitsPerSample}; expected 16`)
+  }
+  if (channels < 1 || channels > 2) {
+    throw new Error(`Unsupported WAV channel count ${channels}; expected 1 or 2`)
+  }
+  const frameCount = Math.floor(dataLength / 2 / channels)
+  const pcm = new Int16Array(frameCount)
+  for (let i = 0; i < frameCount; i += 1) {
+    if (channels === 1) {
+      pcm[i] = buffer.readInt16LE(dataOffset + i * 2)
+    } else {
+      const left = buffer.readInt16LE(dataOffset + i * 4)
+      const right = buffer.readInt16LE(dataOffset + i * 4 + 2)
+      pcm[i] = Math.round((left + right) / 2)
+    }
   }
   return { pcm, sampleRate }
 }

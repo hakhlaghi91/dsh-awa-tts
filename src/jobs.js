@@ -216,6 +216,16 @@ export class JobManager {
         progress: job.progress,
       })
     }
+    if (job.result.keptOnDisk === false) {
+      throw new AwaError(
+        'JOB_NOT_READY',
+        `Job "${id}" finished with keepJobAudio disabled, so no audio file exists.`,
+        {
+          status: job.status,
+          hint: 'Set keepJobAudio=true and run the job again.',
+        },
+      )
+    }
     return join(this.jobsDir, id, job.result.fileName)
   }
 
