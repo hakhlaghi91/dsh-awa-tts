@@ -1,0 +1,43 @@
+# Awa TTS server
+
+Runs the local [Awa TTS](../README.md) service as a supervised child of DeepSeek
+Harness, so every session on this machine can use it while the plugin is
+enabled. The plugin lives in `plugin/` beside the server, so a fresh clone is
+self-contained.
+
+## What it does
+
+- Starts `node <project>/bin/awa.js serve` when the bundle is enabled and stops
+  it when the bundle is disabled or DSH exits.
+- Serves the settings card at `/awa/api` for the row's configuration page in
+  **Plugins**.
+- Registers the `awa_server` agent tool with `status`, `start`, `stop`,
+  `restart` and `logs` actions, so agents can manage it too.
+- Detects a server that was started outside the plugin and reports it as
+  `external` without ever stopping it.
+
+## Defaults
+
+| Value | Default | Override |
+|---|---|---|
+| Project directory | `/root/projects/awa-tts` | `AWA_PROJECT_DIR` |
+| Port | `8899` | `AWA_PORT` |
+| Host | `127.0.0.1` | `AWA_HOST` |
+| Data directory | `<project>/data` | `AWA_DATA_DIR` |
+
+## Using it
+
+1. Enable the bundle in **Plugins**.
+2. Open its row configuration to see status, port, pid, key/job counts and the
+   recent server log; use **Start**, **Stop**, **Restart** or **Refresh**.
+3. Any session can then call `http://127.0.0.1:8899/api` (see
+   `docs/AGENT_GUIDE.md` in the Awa project) or use the `awa_server` tool.
+
+## Limitations
+
+- The plugin only supervises the server process; it does not install Awa or
+  its npm dependencies.
+- If another process already listens on the port, the plugin reports the
+  server as external and leaves it alone.
+- API keys for Gemini are managed by the Awa server itself
+  (`POST /api/keys`), not by this plugin.

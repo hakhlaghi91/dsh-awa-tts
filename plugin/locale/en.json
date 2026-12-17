@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Awa TTS server",
+    "description": "Starts and stops the local Awa text-to-speech server from DSH. While it runs, every session can turn SRT subtitles into time-aligned WAV or MP3 audio through the Awa API.",
+    "detail": "docs/DETAIL.md"
+  }
+}

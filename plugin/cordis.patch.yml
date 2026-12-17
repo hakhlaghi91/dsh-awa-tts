@@ -1,0 +1,3 @@
+- insert:
+    - id: awa-server
+      name: '@local/awa-server'

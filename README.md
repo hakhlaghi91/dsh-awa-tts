@@ -59,6 +59,28 @@ curl -s -X POST http://127.0.0.1:8899/api/keys \
 curl -s http://127.0.0.1:8899/api/keys | jq
 ```
 
+## DSH plugin
+
+`plugin/` is a DeepSeek Harness bundle (`dsh-awa-tts`) that supervises this server:
+
+- starts it when the bundle is enabled and stops it when disabled,
+- adds a settings card in **Plugins** with status, logs and start/stop/restart,
+- registers the `awa_server` agent tool for every session.
+
+Reinstall after deletion (the plugin resolves the server from its parent directory):
+
+```bash
+git clone https://github.com/leverpol9797/dsh-awa-tts.git
+cd dsh-awa-tts
+npm install
+# then: Plugins > Add plugin > local directory > ./plugin
+# or:   dsh plugin --profile web add ./plugin
+```
+
+The plugin reads `AWA_PROJECT_DIR`, `AWA_PORT`, `AWA_HOST` and `AWA_DATA_DIR`
+when set, and otherwise uses the repository root, port 8899, 127.0.0.1 and
+`<repo>/data`.
+
 ## Web console (for humans)
 
 The server ships a small RTL Persian console at `/` with no build step:
