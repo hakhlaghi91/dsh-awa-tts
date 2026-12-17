@@ -1,0 +1,241 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { AwaError } from './errors.js'
+import { isPlainObject, maskSecret, newId, writeJsonAtomic } from './util.js'
+
+export const DEFAULT_SETTINGS = Object.freeze({
+  /** Gemini TTS model used for every request. */
+  model: 'gemini-2.5-flash-preview-tts',
+  /** Prebuilt Gemini voice name. */
+  voice: 'Kore',
+  /** Optional acting/style instruction prepended to the text. */
+  stylePrompt: '',
+  /** REST base URL; overridable for proxies and tests. */
+  apiBase: 'https://generativelanguage.googleapis.com/v1beta',
+  /** Soft target for the estimated spoken duration of one TTS request. */
+  targetChunkSeconds: 240,
+  /** Hard character cap for one TTS request (Gemini TTS input limit is 8192 tokens). */
+  maxChunkChars: 6000,
+  /** Reading-rate assumption used for chunking and duration estimates. */
+  charsPerSecond: 13,
+  /** Timeline/output sample rate in Hz. */
+  sampleRate: 24000,
+  /** Maximum time compression/expansion applied to a chunk (0.25 = ±25%). */
+  maxTimeStretch: 0.25,
+  /** A single TTS request never waits longer than this. */
+  requestTimeoutSeconds: 300,
+  /** Attempts per key before moving to the next one. */
+  retryPerKey: 1,
+  /** Cooldown for a rate-limited key. */
+  keyCooldownSeconds: 60,
+  /** How many keys may be marked exhausted before they are all unusable. */
+  maxKeyFailures: 3,
+  /** Jobs processed in parallel. */
+  concurrency: 1,
+  /** Generate a synthetic tone instead of calling Gemini (for tests/demos). */
+  mock: false,
+  /** Keep generated WAV files on disk. */
+  keepJobAudio: true,
+  /** Maximum log rows retained per job. */
+  logLimit: 2000,
+})
+
+const RULES = {
+  model: { type: 'string', minLength: 1, maxLength: 200 },
+  voice: { type: 'string', minLength: 1, maxLength: 100 },
+  stylePrompt: { type: 'string', maxLength: 2000 },
+  apiBase: { type: 'url' },
+  targetChunkSeconds: { type: 'number', min: 10, max: 480 },
+  maxChunkChars: { type: 'number', min: 200, max: 8000, integer: true },
+  charsPerSecond: { type: 'number', min: 4, max: 40 },
+  sampleRate: { type: 'number', min: 8000, max: 48000, integer: true },
+  maxTimeStretch: { type: 'number', min: 0, max: 0.5 },
+  requestTimeoutSeconds: { type: 'number', min: 10, max: 900 },
+  retryPerKey: { type: 'number', min: 0, max: 5, integer: true },
+  keyCooldownSeconds: { type: 'number', min: 0, max: 3600 },
+  maxKeyFailures: { type: 'number', min: 1, max: 100, integer: true },
+  concurrency: { type: 'number', min: 1, max: 4, integer: true },
+  mock: { type: 'boolean' },
+  keepJobAudio: { type: 'boolean' },
+  logLimit: { type: 'number', min: 100, max: 100000, integer: true },
+}
+
+function validateSetting(name, value) {
+  const rule = RULES[name]
+  if (!rule) {
+    throw new AwaError('VALIDATION_ERROR', `Unknown setting "${name}".`, {
+      setting: name,
+      allowed: Object.keys(RULES),
+    })
+  }
+  if (rule.type === 'boolean') {
+    if (typeof value !== 'boolean') {
+      throw new AwaError('VALIDATION_ERROR', `Setting "${name}" must be a boolean.`, { setting: name, received: typeof value })
+    }
+    return value
+  }
+  if (rule.type === 'string' || rule.type === 'url') {
+    if (typeof value !== 'string') {
+      throw new AwaError('VALIDATION_ERROR', `Setting "${name}" must be a string.`, { setting: name, received: typeof value })
+    }
+    const text = value.trim()
+    if (rule.type === 'url') {
+      try {
+        const url = new URL(text)
+        if (!/^https?:$/.test(url.protocol)) throw new Error('protocol')
+      } catch {
+        throw new AwaError('VALIDATION_ERROR', `Setting "${name}" must be an http(s) URL.`, { setting: name })
+      }
+    }
+    if (text.length < (rule.minLength ?? 0) || text.length > (rule.maxLength ?? Infinity)) {
+      throw new AwaError('VALIDATION_ERROR', `Setting "${name}" has an invalid length.`, {
+        setting: name,
+        minLength: rule.minLength ?? 0,
+        maxLength: rule.maxLength ?? null,
+      })
+    }
+    return text
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new AwaError('VALIDATION_ERROR', `Setting "${name}" must be a finite number.`, { setting: name, received: typeof value })
+  }
+  if (rule.integer && !Number.isInteger(value)) {
+    throw new AwaError('VALIDATION_ERROR', `Setting "${name}" must be an integer.`, { setting: name })
+  }
+  if (value < rule.min || value > rule.max) {
+    throw new AwaError('VALIDATION_ERROR', `Setting "${name}" is out of range.`, {
+      setting: name,
+      min: rule.min,
+      max: rule.max,
+      received: value,
+    })
+  }
+  return value
+}
+
+/** Validate a partial settings patch over a base without persisting it. */
+export function mergeSettings(base, patch) {
+  if (!isPlainObject(patch)) {
+    throw new AwaError('VALIDATION_ERROR', 'Settings patch must be a JSON object.')
+  }
+  const next = { ...base }
+  for (const [name, value] of Object.entries(patch)) {
+    next[name] = validateSetting(name, value)
+  }
+  return next
+}
+
+function validateKey(key) {
+  if (typeof key !== 'string') {
+    throw new AwaError('VALIDATION_ERROR', 'API key must be a string.')
+  }
+  const text = key.trim()
+  if (text.length < 8 || text.length > 512 || /\s/.test(text)) {
+    throw new AwaError('VALIDATION_ERROR', 'API key must be 8-512 visible characters without whitespace.')
+  }
+  return text
+}
+
+/**
+ * Persistent settings and API-key state under one data directory.
+ * Settings live in settings.json; keys in keys.json (mode 0600).
+ */
+export class SettingsStore {
+  constructor({ dataDir }) {
+    this.dataDir = dataDir
+    this.settingsPath = join(dataDir, 'settings.json')
+    this.keysPath = join(dataDir, 'keys.json')
+    this.settings = { ...DEFAULT_SETTINGS }
+    this.keys = []
+    this.loaded = false
+  }
+
+  async load() {
+    try {
+      const parsed = JSON.parse(await readFile(this.settingsPath, 'utf8'))
+      this.settings = { ...DEFAULT_SETTINGS, ...parsed }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    try {
+      const parsed = JSON.parse(await readFile(this.keysPath, 'utf8'))
+      this.keys = Array.isArray(parsed.keys) ? parsed.keys : []
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    this.loaded = true
+  }
+
+  get() {
+    return { ...this.settings }
+  }
+
+  async update(patch) {
+    if (!isPlainObject(patch)) {
+      throw new AwaError('VALIDATION_ERROR', 'Settings patch must be a JSON object.')
+    }
+    const next = mergeSettings(this.settings, patch)
+    this.settings = next
+    await writeJsonAtomic(this.settingsPath, next)
+    return this.get()
+  }
+
+  async reset() {
+    this.settings = { ...DEFAULT_SETTINGS }
+    await writeJsonAtomic(this.settingsPath, this.settings)
+    return this.get()
+  }
+
+  async saveKeys() {
+    await writeJsonAtomic(this.keysPath, { keys: this.keys })
+  }
+
+  async addKey({ key, label }) {
+    const value = validateKey(key)
+    if (this.keys.some((entry) => entry.key === value)) {
+      throw new AwaError('VALIDATION_ERROR', 'This API key is already configured.')
+    }
+    const entry = {
+      id: newId('key', 4),
+      label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 80) : null,
+      key: value,
+      createdAt: new Date().toISOString(),
+      state: {
+        status: 'available',
+        failures: 0,
+        cooldownUntil: null,
+        lastUsedAt: null,
+        lastError: null,
+      },
+    }
+    this.keys.push(entry)
+    await this.saveKeys()
+    return entry
+  }
+
+  async removeKey(id) {
+    const index = this.keys.findIndex((entry) => entry.id === id)
+    if (index < 0) throw new AwaError('NOT_FOUND', `API key "${id}" was not found.`)
+    const [removed] = this.keys.splice(index, 1)
+    await this.saveKeys()
+    return removed
+  }
+
+  async resetKey(id) {
+    const entry = this.keys.find((item) => item.id === id)
+    if (!entry) throw new AwaError('NOT_FOUND', `API key "${id}" was not found.`)
+    entry.state = { status: 'available', failures: 0, cooldownUntil: null, lastUsedAt: null, lastError: null }
+    await this.saveKeys()
+    return entry
+  }
+
+  maskedKeys() {
+    return this.keys.map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      masked: maskSecret(entry.key),
+      createdAt: entry.createdAt,
+      state: { ...entry.state },
+    }))
+  }
+}

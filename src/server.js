@@ -1,0 +1,477 @@
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { AwaError, statusForError, toErrorJson } from './errors.js'
+import { JobManager } from './jobs.js'
+import { buildOpenApi } from './openapi.js'
+import { SettingsStore, DEFAULT_SETTINGS } from './settings.js'
+import { parseSrt } from './srt.js'
+import { chunkCues, summarizeChunks } from './chunker.js'
+
+const VERSION = '0.1.0'
+const BODY_LIMIT = 20 * 1024 * 1024
+
+const readJsonBody = async (request, limit = BODY_LIMIT) => {
+  const chunks = []
+  let size = 0
+  for await (const chunk of request) {
+    size += chunk.length
+    if (size > limit) {
+      throw new AwaError('VALIDATION_ERROR', 'Request body is too large.', {
+        limitBytes: limit,
+      })
+    }
+    chunks.push(chunk)
+  }
+  if (size === 0) return {}
+  const text = Buffer.concat(chunks).toString('utf8')
+  try {
+    const value = JSON.parse(text)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new Error('not an object')
+    }
+    return value
+  } catch {
+    throw new AwaError('INVALID_JSON', 'Request body must be a JSON object.', {
+      bytes: size,
+    })
+  }
+}
+
+const sendJson = (response, status, payload, requestId) => {
+  const body = Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+  response.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': body.length,
+    'x-request-id': requestId,
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'content-type, authorization, x-api-key',
+    'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+  })
+  response.end(body)
+}
+
+const sendBinary = (response, status, buffer, contentType, fileName, requestId) => {
+  response.writeHead(status, {
+    'content-type': contentType,
+    'content-length': buffer.length,
+    'content-disposition': `attachment; filename="${fileName}"`,
+    'x-request-id': requestId,
+    'access-control-allow-origin': '*',
+  })
+  response.end(buffer)
+}
+
+const keySummary = (store) => {
+  const keys = store.maskedKeys()
+  return {
+    total: keys.length,
+    available: keys.filter((key) => key.state.status === 'available').length,
+    cooling: keys.filter((key) => key.state.status === 'cooling').length,
+    exhausted: keys.filter((key) => key.state.status === 'exhausted').length,
+  }
+}
+
+/** Build the request handler around initialized stores. */
+export function createHandler({ store, jobs, startedAt = Date.now() }) {
+  const routes = [
+    {
+      method: 'GET',
+      path: /^\/$/,
+      handler: () => ({
+        ok: true,
+        name: 'awa-tts-agent',
+        version: VERSION,
+        description: 'Agent-first SRT to speech service.',
+        docs: '/openapi.json',
+        api: '/api',
+      }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api$/,
+      handler: () => ({
+        ok: true,
+        version: VERSION,
+        docs: '/openapi.json',
+        conventions: {
+          responses: 'JSON; success bodies include ok:true, failures include ok:false and error.code',
+          errors: 'Stable error codes with details; failures never hide partial job state',
+          jobs: 'Asynchronous: POST /api/jobs, then poll GET /api/jobs/{id}',
+        },
+        endpoints: [
+          'GET /api/health',
+          'GET /api/providers',
+          'GET|PATCH|DELETE /api/settings',
+          'GET|POST /api/keys',
+          'DELETE /api/keys/{id}',
+          'POST /api/keys/{id}/reset',
+          'GET|POST /api/jobs',
+          'GET|DELETE /api/jobs/{id}',
+          'GET /api/jobs/{id}/errors',
+          'GET /api/jobs/{id}/logs',
+          'GET /api/jobs/{id}/audio',
+          'POST /api/jobs/{id}/cancel',
+          'POST /api/srt/parse',
+          'POST /api/srt/chunk',
+        ],
+      }),
+    },
+    {
+      method: 'GET',
+      path: /^\/openapi\.json$/,
+      handler: ({ origin }) => ({
+        ok: true,
+        document: buildOpenApi({ version: VERSION, url: origin }),
+      }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/health$/,
+      handler: () => ({
+        ok: true,
+        status: 'ok',
+        version: VERSION,
+        uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
+        jobs: {
+          total: jobs.jobs.size,
+          running: jobs.running.size,
+          queued: jobs.queue.length,
+        },
+        keys: keySummary(store),
+        provider: store.get().mock ? 'mock' : 'gemini',
+      }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/providers$/,
+      handler: () => ({
+        ok: true,
+        providers: [
+          {
+            id: 'gemini',
+            kind: 'remote',
+            requiresApiKey: true,
+            description: 'Gemini TTS via generateContent with AUDIO response modality.',
+          },
+          {
+            id: 'mock',
+            kind: 'local',
+            requiresApiKey: false,
+            description: 'Deterministic tone generator for dry runs and tests (settings.mock=true).',
+          },
+        ],
+        active: store.get().mock ? 'mock' : 'gemini',
+      }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/settings$/,
+      handler: () => ({ ok: true, settings: store.get(), defaults: DEFAULT_SETTINGS }),
+    },
+    {
+      method: 'PATCH',
+      path: /^\/api\/settings$/,
+      handler: async ({ body }) => ({ ok: true, settings: await store.update(body) }),
+    },
+    {
+      method: 'DELETE',
+      path: /^\/api\/settings$/,
+      handler: async () => ({ ok: true, settings: await store.reset() }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/keys$/,
+      handler: () => ({ ok: true, keys: store.maskedKeys() }),
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/keys$/,
+      handler: async ({ body }) => {
+        const entry = await store.addKey({ key: body.key, label: body.label })
+        return {
+          statusCode: 201,
+          body: {
+            ok: true,
+            key: {
+              id: entry.id,
+              label: entry.label,
+              masked: store.maskedKeys().find((item) => item.id === entry.id)?.masked,
+              state: entry.state,
+            },
+          },
+        }
+      },
+    },
+    {
+      method: 'DELETE',
+      path: /^\/api\/keys\/([^/]+)$/,
+      handler: async ({ params }) => {
+        await store.removeKey(params[0])
+        return { ok: true, removed: params[0] }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/keys\/([^/]+)\/reset$/,
+      handler: async ({ params }) => {
+        const entry = await store.resetKey(params[0])
+        return {
+          ok: true,
+          key: {
+            id: entry.id,
+            label: entry.label,
+            state: entry.state,
+          },
+        }
+      },
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/jobs$/,
+      handler: ({ query }) => ({
+        ok: true,
+        ...jobs.list({
+          status: query.get('status') ?? undefined,
+          limit: Math.min(200, Math.max(1, Number(query.get('limit')) || 50)),
+          offset: Math.max(0, Number(query.get('offset')) || 0),
+        }),
+      }),
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/jobs$/,
+      handler: async ({ body }) => {
+        const job = await jobs.create({
+          srt: body.srt,
+          name: body.name,
+          settings: body.settings,
+        })
+        return {
+          statusCode: 201,
+          body: {
+            ok: true,
+            job,
+            links: {
+              self: `/api/jobs/${job.id}`,
+              errors: `/api/jobs/${job.id}/errors`,
+              logs: `/api/jobs/${job.id}/logs`,
+              audio: `/api/jobs/${job.id}/audio`,
+              cancel: `/api/jobs/${job.id}/cancel`,
+            },
+          },
+        }
+      },
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/jobs\/([^/]+)$/,
+      handler: ({ params }) => ({
+        ok: true,
+        job: jobs.detail(params[0]),
+        links: {
+          errors: `/api/jobs/${params[0]}/errors`,
+          logs: `/api/jobs/${params[0]}/logs`,
+          audio: `/api/jobs/${params[0]}/audio`,
+          cancel: `/api/jobs/${params[0]}/cancel`,
+        },
+      }),
+    },
+    {
+      method: 'DELETE',
+      path: /^\/api\/jobs\/([^/]+)$/,
+      handler: async ({ params }) => ({
+        ok: true,
+        ...(await jobs.delete(params[0])),
+      }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/jobs\/([^/]+)\/errors$/,
+      handler: ({ params }) => ({ ok: true, ...jobs.errors(params[0]) }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/jobs\/([^/]+)\/logs$/,
+      handler: ({ params, query }) => ({
+        ok: true,
+        ...jobs.logs(params[0], {
+          limit: Math.min(1000, Math.max(1, Number(query.get('limit')) || 200)),
+          offset: Math.max(0, Number(query.get('offset')) || 0),
+        }),
+      }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/jobs\/([^/]+)\/audio$/,
+      handler: async ({ params }) => {
+        const path = jobs.audioPath(params[0])
+        const buffer = await readFile(path)
+        return {
+          raw: {
+            buffer,
+            contentType: 'audio/wav',
+            fileName: `awa-${params[0]}.wav`,
+          },
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/jobs\/([^/]+)\/cancel$/,
+      handler: async ({ params }) => ({
+        ok: true,
+        job: await jobs.cancel(params[0]),
+      }),
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/srt\/parse$/,
+      handler: ({ body }) => {
+        const cues = parseSrt(body.srt)
+        return {
+          ok: true,
+          cueCount: cues.length,
+          durationSeconds: Math.max(...cues.map((cue) => cue.end)),
+          cues,
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/srt\/chunk$/,
+      handler: ({ body }) => {
+        const cues = parseSrt(body.srt)
+        const settings = { ...store.get(), ...(body.settings ?? {}) }
+        const chunks = chunkCues(cues, settings)
+        return {
+          ok: true,
+          cueCount: cues.length,
+          chunkCount: chunks.length,
+          chunks: summarizeChunks(chunks),
+        }
+      },
+    },
+  ]
+
+  return async function handle(request, response) {
+    const requestId = randomUUID()
+    const origin = `http://${request.headers.host ?? '127.0.0.1'}`
+    const url = new URL(request.url ?? '/', origin)
+
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': 'content-type, authorization, x-api-key',
+        'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+        'x-request-id': requestId,
+      })
+      response.end()
+      return
+    }
+
+    const path = url.pathname.replace(/\/+$/, '') || '/'
+    const route = routes.find(
+      (candidate) =>
+        candidate.method === request.method && candidate.path.test(path),
+    )
+    if (!route) {
+      sendJson(
+        response,
+        404,
+        {
+          ok: false,
+          requestId,
+          error: {
+            code: 'NOT_FOUND',
+            message: `No route for ${request.method} ${path}.`,
+            details: { docs: '/openapi.json' },
+          },
+        },
+        requestId,
+      )
+      return
+    }
+    try {
+      const match = route.path.exec(path)
+      const body =
+        request.method === 'GET' || request.method === 'DELETE'
+          ? {}
+          : await readJsonBody(request)
+      const result = await route.handler({
+        params: match.slice(1).map((value) => decodeURIComponent(value)),
+        query: url.searchParams,
+        body,
+        origin,
+      })
+      const status = result?.statusCode ?? 200
+      if (result?.raw) {
+        sendBinary(
+          response,
+          status,
+          result.raw.buffer,
+          result.raw.contentType,
+          result.raw.fileName,
+          requestId,
+        )
+      } else {
+        const payload = result?.body ?? result
+        sendJson(
+          response,
+          status,
+          { requestId, ...payload },
+          requestId,
+        )
+      }
+    } catch (error) {
+      const status = statusForError(error)
+      const json = toErrorJson(error)
+      if (status >= 500) {
+        process.stderr.write(
+          `[awa] ${requestId} ${request.method} ${path}: ${json.message}\n`,
+        )
+      }
+      sendJson(
+        response,
+        status,
+        { ok: false, requestId, error: json },
+        requestId,
+      )
+    }
+  }
+}
+
+/** Initialize stores and listen. Port 0 picks a free port (used by tests). */
+export async function startServer({
+  port = 8787,
+  host = '127.0.0.1',
+  dataDir,
+  startedAt = Date.now(),
+} = {}) {
+  if (!dataDir) throw new Error('dataDir is required')
+  const store = new SettingsStore({ dataDir })
+  await store.load()
+  const jobs = new JobManager({ store, dataDir })
+  await jobs.load()
+  const handler = createHandler({ store, jobs, startedAt })
+  const server = createServer(handler)
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, host, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  const address = server.address()
+  const url = `http://${host}:${address.port}`
+  return {
+    server,
+    store,
+    jobs,
+    url,
+    port: address.port,
+    async close() {
+      await new Promise((resolve) => server.close(resolve))
+    },
+  }
+}

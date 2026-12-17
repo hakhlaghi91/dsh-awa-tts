@@ -1,0 +1,176 @@
+# Awa TTS Agent
+
+**Agent-first SRT → speech pipeline.** Submit a SubRip subtitle file, let Gemini
+TTS render it with rotating API keys, and get back one time-aligned WAV file.
+
+خلاصهٔ فارسی: این پروژه فایل زیرنویس SRT را می‌گیرد، آن را به قطعات چنددقیقه‌ای
+گروه‌بندی می‌کند، با کلیدهای API چرخشی به Gemini TTS می‌فرستد، سرعت قطعات را در
+صورت لزوم بدون تغییر تن صدا اصلاح می‌کند و در نهایت یک فایل صوتی هم‌زمان‌شده با
+زیرنویس می‌سازد. همهٔ تنظیمات، وضعیت کارها و خطاها از طریق یک API JSON قابل
+کنترل هستند.
+
+## Why agent-first
+
+- Every operation is a JSON HTTP endpoint; no HTML-only flow. `GET /api` is the
+  capability index, `GET /openapi.json` the machine-readable contract.
+- Stable error codes (`SRT_PARSE_ERROR`, `QUOTA_EXHAUSTED`, …) with structured
+  `details`; every response carries a `requestId`.
+- Asynchronous jobs with progress, per-job structured `errors`, searchable
+  `logs`, cancellation and audio download.
+- Everything configurable at runtime through `PATCH /api/settings`; every key
+  manageable through `/api/keys`.
+- A zero-dependency Node server; no database, no build step.
+
+## Quick start
+
+```bash
+node bin/awa.js serve --port 8787 --data-dir data
+```
+
+Then, from another shell:
+
+```bash
+# A dry run without any API key
+curl -s -X PATCH http://127.0.0.1:8787/api/settings \
+  -H 'content-type: application/json' -d '{"mock": true}'
+
+# Create a job from an SRT file
+jq -Rs '{srt: ., name: "my video"}' subtitles.srt \
+  | curl -s -X POST http://127.0.0.1:8787/api/jobs \
+      -H 'content-type: application/json' --data-binary @- | jq
+
+# Poll, read errors and logs, then download the WAV
+curl -s http://127.0.0.1:8787/api/jobs/job_1a2b3c4d5e6f | jq '.job.status'
+curl -s http://127.0.0.1:8787/api/jobs/job_1a2b3c4d5e6f/errors | jq
+curl -s http://127.0.0.1:8787/api/jobs/job_1a2b3c4d5e6f/logs | jq
+curl -s -o out.wav http://127.0.0.1:8787/api/jobs/job_1a2b3c4d5e6f/audio
+```
+
+Add real Gemini keys (any number):
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/api/keys \
+  -H 'content-type: application/json' -d '{"key":"AIza...","label":"account 1"}'
+curl -s http://127.0.0.1:8787/api/keys | jq
+```
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api` | Capability index and conventions |
+| GET | `/openapi.json` | OpenAPI 3.1 contract |
+| GET | `/api/health` | Server, job queue and key health |
+| GET | `/api/providers` | `gemini` (remote) and `mock` (local) |
+| GET/PATCH/DELETE | `/api/settings` | Read, update any subset, reset |
+| GET/POST | `/api/keys` | List masked keys / add one |
+| DELETE | `/api/keys/{id}` | Remove a key |
+| POST | `/api/keys/{id}/reset` | Clear cooldown/exhaustion |
+| GET/POST | `/api/jobs` | List / create from `{srt, name?, settings?}` |
+| GET/DELETE | `/api/jobs/{id}` | Detail / delete a finished job |
+| GET | `/api/jobs/{id}/errors` | All structured errors |
+| GET | `/api/jobs/{id}/logs` | Paged logs (`limit`, `offset`) |
+| GET | `/api/jobs/{id}/audio` | Download the WAV |
+| POST | `/api/jobs/{id}/cancel` | Cancel queued or running work |
+| POST | `/api/srt/parse` | Parse SRT into cues (no job) |
+| POST | `/api/srt/chunk` | Preview TTS chunks (no API call) |
+
+Success bodies contain `ok: true`; failures return
+`{ok: false, requestId, error: {code, message, details}}` with an HTTP status
+mapped from the code.
+
+## Settings
+
+All fields are mutable at runtime; unknown names or out-of-range values are
+rejected with the allowed names in `error.details`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `model` | `gemini-2.5-flash-preview-tts` | Gemini TTS model |
+| `voice` | `Kore` | Prebuilt voice name |
+| `stylePrompt` | `""` | Acting/style instruction prepended to text |
+| `apiBase` | Gemini v1beta URL | REST base (proxies, tests) |
+| `targetChunkSeconds` | `240` | Soft target spoken length of one request |
+| `maxChunkChars` | `6000` | Hard character cap per request |
+| `charsPerSecond` | `13` | Reading rate used for estimates |
+| `sampleRate` | `24000` | Output/timeline rate |
+| `maxTimeStretch` | `0.25` | Max speed change without pitch shift |
+| `requestTimeoutSeconds` | `300` | Per-request timeout |
+| `retryPerKey` | `1` | Attempts per key before rotating |
+| `keyCooldownSeconds` | `60` | Cooldown for a rate-limited key |
+| `maxKeyFailures` | `3` | Failures before a key is marked exhausted |
+| `concurrency` | `1` | Jobs processed in parallel |
+| `mock` | `false` | Use the local tone provider |
+| `keepJobAudio` | `true` | Keep generated WAV files |
+| `logLimit` | `2000` | Retained log rows per job |
+
+## How a job runs
+
+1. **Parse** the SRT (BOM, CRLF, dot/comma milliseconds, multiline cues).
+2. **Chunk** consecutive cues until `targetChunkSeconds` (estimated) or
+   `maxChunkChars` would be exceeded. One 4-minute chunk saves API quota
+   compared with one request per subtitle line.
+3. **Synthesize** each chunk with the next healthy key. A `429`/quota response
+   cools that key down and the same chunk is retried with the next key; auth
+   failures exhaust a key until it is reset.
+4. **Fit** the generated audio into the chunk's subtitle span. If it is longer
+   than the span, WSOLA time-stretching shortens it (up to `maxTimeStretch`)
+   without changing pitch. Only audio that still does not fit is trimmed, and
+   that is recorded as an `AUDIO_TRIMMED` error.
+5. **Assemble** every chunk on one timeline at its own cue start, mix overlaps,
+   pad gaps with silence, keep trailing subtitle time silent, then encode WAV.
+
+## CLI
+
+The CLI talks to a running server (`AWA_URL`, default `http://127.0.0.1:8787`).
+
+```bash
+awa serve --port 8787 --data-dir data
+awa health
+awa settings get
+awa settings set mock=true targetChunkSeconds=120
+awa keys add AIza... --label main
+awa jobs create --file subtitles.srt --wait --name "episode 1"
+awa jobs errors job_1a2b3c4d5e6f
+awa jobs audio job_1a2b3c4d5e6f --out episode1.wav
+awa srt chunk --file subtitles.srt
+```
+
+## Architecture
+
+```
+bin/awa.js        CLI (serve + HTTP client commands)
+src/server.js     zero-dependency JSON HTTP API
+src/settings.js   settings schema/validation + key storage
+src/keys.js       key rotation and health
+src/gemini.js     Gemini TTS provider (generateContent, AUDIO)
+src/mock.js       deterministic offline provider
+src/srt.js        SubRip parser/serializer
+src/chunker.js    cue grouping and duration estimates
+src/audio.js      WAV codec, resampling, WSOLA, mixing timeline
+src/jobs.js       queue, pipeline, errors, logs, persistence
+src/openapi.js    API contract
+```
+
+Runtime state lives under `--data-dir` (`settings.json`, `keys.json`,
+`jobs/<id>/`). API keys are stored `0600` and only ever returned masked.
+
+## Limitations
+
+- Alignment is exact at chunk boundaries; inside a chunk, speech can drift
+  slightly from each individual subtitle line. Lower `targetChunkSeconds` for
+  tighter per-line sync at the cost of more API requests.
+- WAV output only. Convert to MP3 with `ffmpeg` if needed.
+- Gemini TTS returns audio for the whole prompt; per-cue splitting would need a
+  separate request per cue (quota-expensive).
+- `mock` mode is a tone generator, not real speech.
+
+## Tests
+
+```bash
+node --test test/
+```
+
+Covers SRT parsing, chunking, key rotation/error mapping, WSOLA pitch
+preservation, WAV round-trip, timeline mixing and the full HTTP API against the
+mock provider.

@@ -1,0 +1,17 @@
+{
+  "name": "awa-tts-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Agent-first SRT-to-speech pipeline with Gemini TTS, rotating API keys, time-aligned audio assembly and a JSON HTTP API.",
+  "bin": {
+    "awa": "./bin/awa.js"
+  },
+  "scripts": {
+    "start": "node bin/awa.js serve",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
