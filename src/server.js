@@ -9,9 +9,13 @@ import { buildOpenApi } from './openapi.js'
 import { SettingsStore, DEFAULT_SETTINGS, mergeSettings } from './settings.js'
 import { parseSrt } from './srt.js'
 import { chunkCues, summarizeChunks } from './chunker.js'
-import { TTS_MODELS, VOICES } from './catalog.js'
+import { LANGUAGES, TTS_MODELS, VOICES } from './catalog.js'
 import { DEFAULT_TEXT_MODELS } from './textModel.js'
 import { EMOTIONS, TONE_PRESETS, tagCuesWithAi } from './style.js'
+import { ModelDiscovery } from './modelDiscovery.js'
+import { encodeWav } from './audio.js'
+import { GeminiTtsProvider } from './gemini.js'
+import { MockTtsProvider } from './mock.js'
 
 const VERSION = '0.1.0'
 const BODY_LIMIT = 20 * 1024 * 1024
@@ -104,6 +108,7 @@ export function createHandler({
   startedAt = Date.now(),
   publicDir = fileURLToPath(new URL('../public/', import.meta.url)),
 }) {
+  const discovery = new ModelDiscovery({ keyPool: jobs.keyPool() })
   const staticFile = async (relative, contentType) => {
     try {
       const buffer = await readFile(join(publicDir, relative))
@@ -167,6 +172,8 @@ export function createHandler({
           'POST /api/srt/parse',
           'POST /api/srt/chunk',
           'POST /api/style/analyze',
+          'GET /api/models',
+          'POST /api/voice/preview',
         ],
       }),
     },
@@ -217,6 +224,7 @@ export function createHandler({
         active: store.get().mock ? 'mock' : 'gemini',
         models: TTS_MODELS,
         voices: VOICES,
+        languages: LANGUAGES,
         tones: TONE_PRESETS,
         emotions: EMOTIONS,
         textModels: DEFAULT_TEXT_MODELS,
@@ -305,6 +313,7 @@ export function createHandler({
           srt: body.srt,
           name: body.name,
           settings: body.settings,
+          emotionOverrides: body.emotionOverrides,
         })
         return {
           statusCode: 201,
@@ -378,11 +387,13 @@ export function createHandler({
           }
           throw error
         }
+        const job = jobs.get(params[0])
+        const extension = (job.result.fileName.split('.').pop() || 'wav')
         return {
           raw: {
             buffer,
-            contentType: 'audio/wav',
-            fileName: `awa-${params[0]}.wav`,
+            contentType: job.result.mimeType ?? 'audio/wav',
+            fileName: `awa-${params[0]}.${extension}`,
           },
         }
       },
@@ -394,6 +405,40 @@ export function createHandler({
         ok: true,
         job: await jobs.cancel(params[0]),
       }),
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/models$/,
+      handler: async ({ query }) => ({
+        ok: true,
+        ...(await discovery.list({
+          refresh: query.get('refresh') === '1',
+          settings: store.get(),
+        })),
+      }),
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/voice\/preview$/,
+      handler: async ({ body }) => {
+        const settings = mergeSettings(store.get(), body.settings ?? {})
+        const text =
+          typeof body.text === 'string' && body.text.trim()
+            ? body.text.trim().slice(0, 300)
+            : 'سلام! این یک نمونهٔ صدا است. چطور به گوش می‌رسد؟'
+        const provider = settings.mock
+          ? new MockTtsProvider()
+          : new GeminiTtsProvider({ keyPool: jobs.keyPool() })
+        const generated = await provider.synthesize({ text, settings })
+        return {
+          raw: {
+            buffer: encodeWav(generated.pcm, settings.sampleRate),
+            contentType: 'audio/wav',
+            fileName: 'voice-preview.wav',
+            disposition: 'inline',
+          },
+        }
+      },
     },
     {
       method: 'POST',

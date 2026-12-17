@@ -39,7 +39,36 @@ export function buildOpenApi({ version, url }) {
         get: { summary: 'Server, job and key health', responses: { 200: ok('Health') } },
       },
       '/api/providers': {
-        get: { summary: 'Available TTS providers', responses: { 200: ok('Providers') } },
+        get: { summary: 'Available TTS providers and model/voice/language/tone catalogs', responses: { 200: ok('Providers') } },
+      },
+      '/api/models': {
+        get: {
+          summary: 'Discover Gemini TTS and text models (cached)',
+          parameters: [{ name: 'refresh', in: 'query', schema: { type: 'string', enum: ['1'] } }],
+          responses: { 200: ok('Model catalog') },
+        },
+      },
+      '/api/voice/preview': {
+        post: {
+          summary: 'Synthesize a short voice sample',
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                settings: { type: 'object', additionalProperties: true },
+              },
+            }),
+          },
+          responses: {
+            200: { description: 'WAV sample', content: { 'audio/wav': {} } },
+            400: errorResponse,
+            429: errorResponse,
+            502: errorResponse,
+            503: errorResponse,
+          },
+        },
       },
       '/api/settings': {
         get: { summary: 'Read every setting', responses: { 200: ok('Settings') } },

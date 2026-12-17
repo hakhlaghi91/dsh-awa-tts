@@ -86,7 +86,8 @@ curl -s -o out.wav $BASE/api/jobs/$JOB/audio
 | GET | `/api` | Endpoint list, conventions, version |
 | GET | `/openapi.json` | OpenAPI 3.1 document |
 | GET | `/api/health` | Uptime, queue, key counts, active provider |
-| GET | `/api/providers` | Providers plus `models` (4), `voices` (30), `tones` (7), `emotions` (26) and `textModels` |
+| GET | `/api/providers` | Providers plus `models` (4), `voices` (30), `languages` (17), `tones` (7), `emotions` (26) and `textModels` |
+| GET | `/api/models?refresh=1` | Live Gemini TTS/text model list (cached 1 hour, static fallback with `warning`) |
 
 `GET /api/health` example:
 
@@ -212,6 +213,10 @@ The request accepts `srt` or `text` (one cue per line) and an optional `settings
 | `autoEmotion` | boolean | `false` | — | Let a text model assign an emotion per cue |
 | `emotionModel` | string | `gemini-3.5-flash-lite` | non-empty | Text model used for tagging |
 | `emotionBatchSize` | integer | `120` | 20–400 | Cues per tagging request |
+| `emotionIntensity` | integer | `3` | 1–5 | How often the tagger changes emotion |
+| `language` | enum | `auto` | auto/fa/en/ar/tr/de/fr/es/ru/it/hi/ur/az/zh/ja/ko/ps | Explicit spoken language |
+| `outputFormat` | enum | `wav` | wav/mp3 | Final audio container |
+| `mp3Bitrate` | integer | `64` | 32–160 | MP3 bitrate (kbps) |
 | `minStyleChunkSeconds` | number | `5` | 0–60 | Shortest style-driven chunk |
 | `apiBase` | URL | Gemini v1beta | http(s) | REST base (proxy/test) |
 | `targetChunkSeconds` | number | `240` | 10–480 | Soft chunk length; lower = tighter sync, more requests |

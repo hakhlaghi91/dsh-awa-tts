@@ -61,16 +61,35 @@
             <label class="field grow">
               <span>مدل TTS</span>
               <select id="quickModel"></select>
+              <button id="refreshModels" class="btn small ghost inline-action" type="button">↻ به‌روزرسانی مدل‌ها</button>
             </label>
             <label class="field grow">
               <span>صدا</span>
               <select id="quickVoice"></select>
+              <button id="previewVoice" class="btn small ghost inline-action" type="button">▶ پخش نمونه</button>
+            </label>
+          </div>
+          <div class="row">
+            <label class="field grow">
+              <span>زبان خوانش</span>
+              <select id="quickLanguage"></select>
+            </label>
+            <label class="field grow">
+              <span>فرمت خروجی</span>
+              <select id="quickFormat">
+                <option value="wav">WAV (بدون افت کیفیت)</option>
+                <option value="mp3">MP3 (حجم کم)</option>
+              </select>
             </label>
           </div>
           <div class="row">
             <label class="field grow">
               <span>لحن و سبک خوانش</span>
               <select id="quickTone"></select>
+            </label>
+            <label class="field small">
+              <span>شدت احساسات (۱–۵)</span>
+              <input id="quickIntensity" type="number" min="1" max="5" value="3" disabled />
             </label>
             <label class="check">
               <input id="quickAutoEmotion" type="checkbox" />
@@ -84,9 +103,17 @@
           <div class="actions">
             <button id="createJob" class="btn primary">ساخت صوت</button>
             <button id="previewChunks" class="btn ghost">پیش‌نمایش چانک‌ها</button>
+            <button id="previewEmotions" class="btn ghost">پیش‌نمایش احساسات</button>
             <span id="createStatus" class="muted"></span>
           </div>
           <pre id="chunkPreview" class="code hidden"></pre>
+          <div id="emotionEditor" class="hidden">
+            <div class="row space">
+              <h3>احساسات هر خط (قابل ویرایش دستی)</h3>
+              <button id="clearEmotions" class="btn small ghost" type="button">پاک کردن</button>
+            </div>
+            <div id="emotionRows" class="emotion-editor"></div>
+          </div>
         </div>
       </section>
 

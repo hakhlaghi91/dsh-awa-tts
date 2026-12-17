@@ -1,50 +1,45 @@
 import { AwaError } from './errors.js'
 import { TextGenerator } from './textModel.js'
+import { LANGUAGES } from './catalog.js'
 
 /** Ready-made reading styles, mirroring the reference voice tool. */
 export const TONE_PRESETS = Object.freeze([
-  { id: 'none', label: 'بدون لحن خاص', hint: 'فقط متن خوانده می‌شود', prompt: '' },
+  { id: 'none', label: 'بدون لحن خاص', hint: 'فقط متن خوانده می‌شود', tags: '' },
   {
     id: 'news',
     label: 'گوینده خبر',
     hint: 'رسمی، واضح و مطمئن',
-    prompt:
-      'با لحن یک گوینده خبر حرفه‌ای و رسمی بخوان؛ ادای واضح و مطمئن، ریتم یکنواخت و بدون اغراق احساسی.',
+    tags: 'news anchor',
   },
   {
     id: 'storyteller',
     label: 'راوی داستان',
     hint: 'آرام با مکث‌های طبیعی',
-    prompt:
-      'مانند راوی کتاب صوتی بخوان؛ با حس و حال داستان‌گویی، ریتم آرام و مکث‌های طبیعی بین جملات.',
+    tags: 'storyteller tone',
   },
   {
     id: 'teacher',
     label: 'مدرس آموزشی',
     hint: 'شمرده و صبور',
-    prompt:
-      'مانند مدرسی صبور و شمرده آموزش بده؛ روی نکات مهم تأکید کن و با مکث، فرصت فهمیدن بده.',
+    tags: 'instructional',
   },
   {
     id: 'friendly',
     label: 'صمیمی و دوستانه',
     hint: 'گرم و روزمره',
-    prompt:
-      'صمیمی و دوستانه بخوان، مثل گفتگوی روزمره با یک دوست نزدیک؛ گرم، طبیعی و بدون خشونت ادایی.',
+    tags: 'conversational',
   },
   {
     id: 'advertisement',
     label: 'پرانرژی تبلیغاتی',
     hint: 'مثل تریلر یا آگهی',
-    prompt:
-      'با انرژی بالا و لحن تبلیغاتی و هیجان‌انگیز بخوان؛ مثل تریلر یا آگهی، با تأکیدهای قوی.',
+    tags: 'excited, energetic',
   },
   {
     id: 'meditation',
     label: 'مدیتیشن و آرامش',
     hint: 'کند و نجواگونه',
-    prompt:
-      'خیلی آرام و نجواگونه بخوان؛ با ریتم کند، نفس‌های عمیق و حس آرامش‌بخش.',
+    tags: 'calm, whispers',
   },
 ])
 
@@ -90,17 +85,51 @@ export const EMOTION_IDS = new Set(EMOTIONS.map((emotion) => emotion.id))
  */
 export function buildStylePrompt(settings, emotion) {
   const preset = TONE_PRESETS.find((item) => item.id === settings.tonePreset)
-  const lines = []
+  const tags = []
   const custom = settings.tonePrompt?.trim()
-  if (custom) lines.push(custom)
-  else if (preset?.prompt) lines.push(preset.prompt)
-  if (settings.stylePrompt?.trim()) lines.push(settings.stylePrompt.trim())
-  if (emotion && emotion !== 'neutral') {
-    lines.push(
-      `Delivery for this passage: ${emotion}. Keep the same words; change only how they are performed.`,
-    )
+  if (custom) tags.push(custom)
+  else if (preset?.tags) tags.push(preset.tags)
+  if (settings.stylePrompt?.trim()) tags.push(settings.stylePrompt.trim())
+  const language = LANGUAGES.find((item) => item.id === settings.language)
+  if (language?.speak) tags.push(language.speak)
+  if (emotion && emotion !== 'neutral') tags.push(emotion)
+  // Bracket-ready directive text; the TTS provider wraps it in [...].
+  return tags.join(', ')
+}
+
+/**
+ * Validate a caller-provided {cueIndex: emotion} map against parsed cues.
+ * Manual choices win over AI tags.
+ */
+export function normalizeEmotionOverrides(value, cues) {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new AwaError('VALIDATION_ERROR', 'emotionOverrides must be an object.', {
+      field: 'emotionOverrides',
+      example: { 3: 'excited' },
+    })
   }
-  return lines.join('\n')
+  const indexes = new Set(cues.map((cue) => cue.index))
+  const overrides = {}
+  for (const [rawIndex, emotion] of Object.entries(value)) {
+    const index = Number(rawIndex)
+    if (!Number.isInteger(index) || !indexes.has(index)) {
+      throw new AwaError(
+        'VALIDATION_ERROR',
+        `emotionOverrides refers to cue "${rawIndex}", which does not exist.`,
+        { index: rawIndex, cueCount: cues.length },
+      )
+    }
+    if (!EMOTION_IDS.has(emotion)) {
+      throw new AwaError(
+        'VALIDATION_ERROR',
+        `Unknown emotion "${emotion}".`,
+        { index, allowed: [...EMOTION_IDS] },
+      )
+    }
+    overrides[index] = emotion
+  }
+  return overrides
 }
 
 /** Count emotions for compact job logs. */
@@ -181,7 +210,15 @@ export function parseTaggerOutput(raw, expectedIndexes) {
     }))
 }
 
-function buildTaggerPrompt(cues, allowedEmotions) {
+const DENSITY_RULES = {
+  1: 'Sparse: mostly neutral; change emotion only at strong mood shifts.',
+  2: 'Light: change emotion only between clearly different moods.',
+  3: 'Balanced: one emotion per cue; change at natural mood shifts.',
+  4: 'Expressive: react to subtler shifts and vary emotion more often.',
+  5: 'Very expressive: maximum variation; even small shifts get their own emotion.',
+}
+
+function buildTaggerPrompt(cues, allowedEmotions, intensity = 3) {
   const lines = cues.map(
     (cue) =>
       `${cue.index}. ${cue.text.replace(/\s+/g, ' ').slice(0, 400)}`,
@@ -197,6 +234,7 @@ function buildTaggerPrompt(cues, allowedEmotions) {
     '- Keep the same emotion across consecutive cues with the same mood; change only when the mood changes.',
     '- "note" is optional: a very short hint (max 8 words) for an unusual delivery.',
     '- Return every cue index exactly once, in order.',
+    `- DENSITY LEVEL ${intensity}/5 — ${DENSITY_RULES[intensity] ?? DENSITY_RULES[3]}`,
     '',
     'Return strict JSON only, with no markdown or explanation:',
     '{"cues":[{"index":1,"emotion":"curious","note":null}]}',
@@ -244,7 +282,7 @@ export async function tagCuesWithAi({
     batchCount += 1
     onProgress?.({ batch: batchCount, batchCount: Math.ceil(cues.length / batchSize), model })
     const result = await generator.generate({
-      prompt: buildTaggerPrompt(batch, allowedEmotions),
+      prompt: buildTaggerPrompt(batch, allowedEmotions, settings.emotionIntensity),
       settings,
       signal,
     })

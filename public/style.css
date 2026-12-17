@@ -327,3 +327,41 @@ audio { width: 100%; margin-top: 8px; }
   .detail .meta { grid-template-columns: 1fr; }
   .card { border-radius: 10px; }
 }
+
+/* ---------- emotion editor ---------- */
+
+.inline-action { margin-top: 6px; align-self: flex-start; }
+
+.emotion-editor {
+  max-height: 380px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px;
+}
+
+.emotion-row {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 170px;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+}
+.emotion-row:last-child { border-bottom: 0; }
+.emotion-row .txt {
+  color: var(--muted);
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .emotion-row { grid-template-columns: 34px minmax(0, 1fr); }
+  .emotion-row select { grid-column: 1 / -1; }
+}

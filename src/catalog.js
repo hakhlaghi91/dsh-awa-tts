@@ -65,3 +65,26 @@ export const VOICES = Object.freeze(
 
 export const MODEL_IDS = TTS_MODELS.map((model) => model.id)
 export const VOICE_IDS = VOICES.map((voice) => voice.id)
+
+/** Languages offered to the TTS model as an explicit instruction. */
+export const LANGUAGES = Object.freeze([
+  { id: 'auto', label: 'تشخیص خودکار', speak: null },
+  { id: 'fa', label: 'فارسی', speak: 'Persian (Farsi)' },
+  { id: 'en', label: 'انگلیسی', speak: 'English' },
+  { id: 'ar', label: 'عربی', speak: 'Arabic' },
+  { id: 'tr', label: 'ترکی استانبولی', speak: 'Turkish' },
+  { id: 'de', label: 'آلمانی', speak: 'German' },
+  { id: 'fr', label: 'فرانسوی', speak: 'French' },
+  { id: 'es', label: 'اسپانیایی', speak: 'Spanish' },
+  { id: 'ru', label: 'روسی', speak: 'Russian' },
+  { id: 'it', label: 'ایتالیایی', speak: 'Italian' },
+  { id: 'hi', label: 'هندی', speak: 'Hindi' },
+  { id: 'ur', label: 'اردو', speak: 'Urdu' },
+  { id: 'az', label: 'ترکی آذربایجانی', speak: 'Azerbaijani' },
+  { id: 'zh', label: 'چینی (ماندارین)', speak: 'Mandarin Chinese' },
+  { id: 'ja', label: 'ژاپنی', speak: 'Japanese' },
+  { id: 'ko', label: 'کره‌ای', speak: 'Korean' },
+  { id: 'ps', label: 'پشتو', speak: 'Pashto' },
+])
+
+export const LANGUAGE_IDS = LANGUAGES.map((language) => language.id)

@@ -12,6 +12,7 @@ import {
   TONE_PRESETS,
   buildStylePrompt,
   heuristicEmotion,
+  normalizeEmotionOverrides,
   parseTaggerOutput,
   tagCuesWithAi,
 } from '../src/style.js'
@@ -31,15 +32,15 @@ test('builds a style prompt from preset, custom tone and emotion', () => {
     { tonePreset: 'storyteller', tonePrompt: '', stylePrompt: '' },
     'excited',
   )
-  assert.match(preset, /راوی کتاب صوتی/)
-  assert.match(preset, /Delivery for this passage: excited/)
+  assert.match(preset, /storyteller tone/)
+  assert.match(preset, /excited/)
 
   const custom = buildStylePrompt(
     { tonePreset: 'news', tonePrompt: 'با لحن طنز بخوان', stylePrompt: 'آرام' },
     'neutral',
   )
   assert.match(custom, /طنز/)
-  assert.doesNotMatch(custom, /گوینده خبر/)
+  assert.doesNotMatch(custom, /news anchor/)
   assert.match(custom, /آرام/)
   assert.doesNotMatch(custom, /Delivery/)
 
@@ -49,6 +50,39 @@ test('builds a style prompt from preset, custom tone and emotion', () => {
       null,
     ),
     '',
+  )
+})
+
+test('style prompt carries the selected language', () => {
+  assert.match(
+    buildStylePrompt(
+      { tonePreset: 'none', tonePrompt: '', stylePrompt: '', language: 'fa' },
+      null,
+    ),
+    /Persian \(Farsi\)/,
+  )
+  assert.equal(
+    buildStylePrompt(
+      { tonePreset: 'none', tonePrompt: '', stylePrompt: '', language: 'auto' },
+      null,
+    ),
+    '',
+  )
+})
+
+test('validates manual emotion overrides against cues', () => {
+  assert.deepEqual(
+    normalizeEmotionOverrides({ 2: 'excited' }, [{ index: 1 }, { index: 2 }]),
+    { 2: 'excited' },
+  )
+  assert.deepEqual(normalizeEmotionOverrides(undefined, []), {})
+  assert.throws(
+    () => normalizeEmotionOverrides({ 3: 'excited' }, [{ index: 1 }]),
+    (error) => error instanceof AwaError && error.code === 'VALIDATION_ERROR',
+  )
+  assert.throws(
+    () => normalizeEmotionOverrides({ 1: 'nope' }, [{ index: 1 }]),
+    (error) => error instanceof AwaError && error.code === 'VALIDATION_ERROR',
   )
 })
 
@@ -147,6 +181,7 @@ test('AI tagging calls the text model and parses its JSON', async () => {
       const body = JSON.parse(init.body)
       const prompt = body.contents[0].parts[0].text
       assert.match(prompt, /You are a voice-over director/)
+      assert.match(prompt, /DENSITY LEVEL 5/)
       return {
         ok: true,
         status: 200,
@@ -182,6 +217,7 @@ test('AI tagging calls the text model and parses its JSON', async () => {
         emotionBatchSize: 120,
         retryPerKey: 1,
         requestTimeoutSeconds: 10,
+        emotionIntensity: 5,
       },
       keyPool: pool,
       fetchImpl,

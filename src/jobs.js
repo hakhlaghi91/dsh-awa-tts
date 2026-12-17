@@ -6,9 +6,10 @@ import { AwaError, toErrorJson } from './errors.js'
 import { GeminiTtsProvider } from './gemini.js'
 import { KeyPool } from './keys.js'
 import { MockTtsProvider } from './mock.js'
+import { encodeMp3 } from './mp3.js'
 import { mergeSettings } from './settings.js'
 import { parseSrt } from './srt.js'
-import { buildStylePrompt, countEmotions, tagCuesWithAi } from './style.js'
+import { buildStylePrompt, countEmotions, normalizeEmotionOverrides, tagCuesWithAi } from './style.js'
 import { newId, percent, round, writeJsonAtomic } from './util.js'
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled'])
@@ -31,6 +32,8 @@ const jobSummary = (job) => ({
   result: job.result
     ? {
         fileName: job.result.fileName,
+        format: job.result.format,
+        mimeType: job.result.mimeType,
         bytes: job.result.bytes,
         durationSeconds: job.result.durationSeconds,
         sampleRate: job.result.sampleRate,
@@ -97,7 +100,7 @@ export class JobManager {
   }
 
   /** Create and enqueue a job. SRT and chunking are validated immediately. */
-  async create({ srt, name, settings: overrides }) {
+  async create({ srt, name, settings: overrides, emotionOverrides }) {
     if (typeof srt !== 'string' || !srt.trim()) {
       throw new AwaError('VALIDATION_ERROR', 'The "srt" field is required.', {
         field: 'srt',
@@ -106,6 +109,7 @@ export class JobManager {
     const cues = parseSrt(srt)
     const base = this.store.get()
     const effectiveSettings = mergeSettings(base, overrides ?? {})
+    const manualEmotions = normalizeEmotionOverrides(emotionOverrides, cues)
     const chunks = chunkCues(cues, effectiveSettings)
     const id = newId('job')
     const job = {
@@ -136,6 +140,10 @@ export class JobManager {
       settings: {
         model: effectiveSettings.model,
         voice: effectiveSettings.voice,
+        language: effectiveSettings.language,
+        tonePreset: effectiveSettings.tonePreset,
+        autoEmotion: effectiveSettings.autoEmotion,
+        outputFormat: effectiveSettings.outputFormat,
         mock: effectiveSettings.mock,
         targetChunkSeconds: effectiveSettings.targetChunkSeconds,
         maxChunkChars: effectiveSettings.maxChunkChars,
@@ -146,6 +154,8 @@ export class JobManager {
       errors: [],
       logs: [],
       cancelRequested: false,
+      emotionOverrides: manualEmotions,
+      emotions: [],
       cues,
       effectiveSettings,
     }
@@ -187,6 +197,7 @@ export class JobManager {
       settings: job.settings,
       chunks: job.input.chunks,
       emotions: job.emotions ?? [],
+      emotionOverrides: job.emotionOverrides ?? {},
       errors: job.errors,
       logs: job.logs.slice(-100),
       result: job.result,
@@ -331,6 +342,16 @@ export class JobManager {
         }
       }
 
+      const manual = job.emotionOverrides ?? {}
+      if (Object.keys(manual).length > 0) {
+        styleByCue ??= new Map()
+        for (const [index, emotion] of Object.entries(manual)) {
+          styleByCue.set(Number(index), emotion)
+        }
+        this.#log(job, 'info', 'manual_emotions_applied', {
+          count: Object.keys(manual).length,
+        })
+      }
       const styleForCue = styleByCue
         ? (cue) => styleByCue.get(cue.index) ?? 'neutral'
         : undefined
@@ -444,16 +465,23 @@ export class JobManager {
 
       job.progress.stage = 'assembling'
       const pcm = timeline.toPcm()
-      const wav = encodeWav(pcm, settings.sampleRate)
-      const fileName = 'output.wav'
+      const format = settings.outputFormat === 'mp3' ? 'mp3' : 'wav'
+      const encoded =
+        format === 'mp3'
+          ? encodeMp3(pcm, settings.sampleRate, settings.mp3Bitrate)
+          : encodeWav(pcm, settings.sampleRate)
+      const fileName = `output.${format}`
+      const mimeType = format === 'mp3' ? 'audio/mpeg' : 'audio/wav'
       const directory = join(this.jobsDir, job.id)
       await mkdir(directory, { recursive: true })
       if (settings.keepJobAudio) {
-        await writeFile(join(directory, fileName), wav)
+        await writeFile(join(directory, fileName), encoded)
       }
       job.result = {
         fileName,
-        bytes: wav.length,
+        format,
+        mimeType,
+        bytes: encoded.length,
         durationSeconds: round(pcm.length / settings.sampleRate),
         sampleRate: settings.sampleRate,
         downloadPath: `/api/jobs/${job.id}/audio`,

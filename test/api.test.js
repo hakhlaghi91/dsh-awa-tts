@@ -268,6 +268,85 @@ describe('agent HTTP API', () => {
     await call('DELETE', `/api/jobs/${id}`)
   })
 
+  it('serves a voice preview in mock mode', async () => {
+    const response = await fetch(`${base}/api/voice/preview`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'سلام، این یک نمونه است.' }),
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'audio/wav')
+    const bytes = Buffer.from(await response.arrayBuffer())
+    assert.equal(bytes.toString('ascii', 0, 4), 'RIFF')
+  })
+
+  it('produces MP3 output when requested', async () => {
+    const created = await call('POST', '/api/jobs', {
+      srt: SRT,
+      settings: { outputFormat: 'mp3' },
+    })
+    const id = created.json.job.id
+    let job
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      job = (await call('GET', `/api/jobs/${id}`)).json.job
+      if (['succeeded', 'failed', 'cancelled'].includes(job.status)) break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.equal(job.status, 'succeeded', JSON.stringify(job.errors))
+    assert.equal(job.result.format, 'mp3')
+    const audio = await fetch(`${base}/api/jobs/${id}/audio`)
+    assert.equal(audio.headers.get('content-type'), 'audio/mpeg')
+    const bytes = Buffer.from(await audio.arrayBuffer())
+    assert.equal(bytes[0], 0xff)
+    await call('DELETE', `/api/jobs/${id}`)
+  })
+
+  it('applies manual emotion overrides and splits chunks by them', async () => {
+    const styledSrt = `1
+00:00:00,000 --> 00:00:03,000
+جملهٔ اول.
+
+2
+00:00:03,000 --> 00:00:06,000
+جملهٔ دوم.
+
+3
+00:00:06,000 --> 00:00:09,000
+جملهٔ سوم!`
+    const created = await call('POST', '/api/jobs', {
+      srt: styledSrt,
+      settings: { autoEmotion: false, minStyleChunkSeconds: 0 },
+      emotionOverrides: { 1: 'calm', 3: 'excited' },
+    })
+    assert.equal(created.status, 201)
+    const id = created.json.job.id
+    let job
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      job = (await call('GET', `/api/jobs/${id}`)).json.job
+      if (['succeeded', 'failed', 'cancelled'].includes(job.status)) break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.equal(job.status, 'succeeded', JSON.stringify(job.errors))
+    assert.deepEqual(job.emotionOverrides, { 1: 'calm', 3: 'excited' })
+    assert.equal(job.progress.chunksTotal, 3)
+    assert.deepEqual(
+      job.chunks.map((chunk) => chunk.style),
+      ['calm', 'neutral', 'excited'],
+    )
+    await call('DELETE', `/api/jobs/${id}`)
+  })
+
+  it('validates language and lists it in the provider catalog', async () => {
+    const providers = await call('GET', '/api/providers')
+    assert.ok(providers.json.languages.some((language) => language.id === 'fa'))
+    const bad = await call('PATCH', '/api/settings', { language: 'xx' })
+    assert.equal(bad.status, 400)
+    assert.ok(bad.json.error.details.allowed.includes('fa'))
+    const good = await call('PATCH', '/api/settings', { language: 'fa' })
+    assert.equal(good.json.settings.language, 'fa')
+    await call('PATCH', '/api/settings', { language: 'auto' })
+  })
+
   it('returns unknown routes as JSON 404', async () => {
     const response = await call('GET', '/api/nope')
     assert.equal(response.status, 404)

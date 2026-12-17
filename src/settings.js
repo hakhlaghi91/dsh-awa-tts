@@ -3,12 +3,15 @@ import { join } from 'node:path'
 import { AwaError } from './errors.js'
 import { isPlainObject, maskSecret, newId, writeJsonAtomic } from './util.js'
 import { TONE_PRESET_IDS } from './style.js'
+import { LANGUAGE_IDS } from './catalog.js'
 
 export const DEFAULT_SETTINGS = Object.freeze({
   /** Gemini TTS model used for every request. */
   model: 'gemini-3.8-flash-tts',
   /** Prebuilt Gemini voice name. */
   voice: 'Kore',
+  /** Explicit spoken language; auto lets the model detect it. */
+  language: 'auto',
   /** Reading style preset (see GET /api/providers). */
   tonePreset: 'none',
   /** Custom tone instruction; overrides the preset when non-empty. */
@@ -21,6 +24,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   emotionModel: 'gemini-3.5-flash-lite',
   /** Cues per tagging request. */
   emotionBatchSize: 120,
+  /** Tagger expressiveness, 1 (sparse) to 5 (dense). */
+  emotionIntensity: 3,
   /** Do not start a style-driven chunk shorter than this. */
   minStyleChunkSeconds: 5,
   /** REST base URL; overridable for proxies and tests. */
@@ -49,6 +54,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   mock: false,
   /** Keep generated WAV files on disk. */
   keepJobAudio: true,
+  /** Final container: wav (lossless) or mp3. */
+  outputFormat: 'wav',
+  /** MP3 bitrate in kbps. */
+  mp3Bitrate: 64,
   /** Maximum log rows retained per job. */
   logLimit: 2000,
 })
@@ -56,12 +65,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
 const RULES = {
   model: { type: 'string', minLength: 1, maxLength: 200 },
   voice: { type: 'string', minLength: 1, maxLength: 100 },
+  language: { type: 'string', values: LANGUAGE_IDS },
   tonePreset: { type: 'string', values: TONE_PRESET_IDS },
   tonePrompt: { type: 'string', maxLength: 2000 },
   stylePrompt: { type: 'string', maxLength: 2000 },
   autoEmotion: { type: 'boolean' },
   emotionModel: { type: 'string', minLength: 1, maxLength: 200 },
   emotionBatchSize: { type: 'number', min: 20, max: 400, integer: true },
+  emotionIntensity: { type: 'number', min: 1, max: 5, integer: true },
   minStyleChunkSeconds: { type: 'number', min: 0, max: 60 },
   apiBase: { type: 'url' },
   targetChunkSeconds: { type: 'number', min: 10, max: 480 },
@@ -76,6 +87,8 @@ const RULES = {
   concurrency: { type: 'number', min: 1, max: 4, integer: true },
   mock: { type: 'boolean' },
   keepJobAudio: { type: 'boolean' },
+  outputFormat: { type: 'string', values: ['wav', 'mp3'] },
+  mp3Bitrate: { type: 'number', min: 32, max: 160, integer: true },
   logLimit: { type: 'number', min: 100, max: 100000, integer: true },
 }
 

@@ -65,8 +65,11 @@ export class GeminiTtsProvider {
       request: async (apiKey) => {
         const base = settings.apiBase.replace(/\/+$/, '')
         const url = `${base}/models/${encodeURIComponent(settings.model)}:generateContent`
+        // Gemini TTS treats a leading [..] block as a delivery directive, not
+        // text. Plain instructions before the transcript are read aloud
+        // (verified live: 11.5 s of audio for a 1.2 s sentence).
         const prompt = settings.stylePrompt
-          ? `${settings.stylePrompt}\n\nDo not read this instruction aloud. Read only the transcript below, applying the delivery note above.\n\nTRANSCRIPT:\n${text}`
+          ? `[${settings.stylePrompt}] ${text}`
           : text
         const body = {
           contents: [{ role: 'user', parts: [{ text: prompt }] }],

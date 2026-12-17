@@ -166,6 +166,7 @@ async function ensureCatalog() {
   state.catalog = {
     models: response.models ?? [],
     voices: response.voices ?? [],
+    languages: response.languages ?? [],
     tones: response.tones ?? [],
     emotions: response.emotions ?? [],
     textModels: response.textModels ?? [],
@@ -209,12 +210,35 @@ function fillToneSelect(select, value) {
   if (value) select.value = value
 }
 
+function fillLanguageSelect(select, value) {
+  select.innerHTML = (state.catalog?.languages ?? [])
+    .map(
+      (language) =>
+        `<option value="${escapeHtml(language.id)}">${escapeHtml(language.label)}</option>`,
+    )
+    .join('')
+  if (value) select.value = value
+}
+
+function fillTextModelSelect(select, value) {
+  const models = state.catalog?.textModels ?? []
+  const options = [...new Set([...(value ? [value] : []), ...models])]
+  select.innerHTML = options
+    .map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`)
+    .join('')
+  if (value) select.value = value
+}
+
 function refreshQuickSelects() {
   if (!state.settings || !state.catalog) return
   fillModelSelect($('#quickModel'), state.settings.model)
   fillVoiceSelect($('#quickVoice'), state.settings.voice)
+  fillLanguageSelect($('#quickLanguage'), state.settings.language)
   fillToneSelect($('#quickTone'), state.settings.tonePreset)
+  $('#quickFormat').value = state.settings.outputFormat
+  $('#quickIntensity').value = state.settings.emotionIntensity
   $('#quickAutoEmotion').checked = Boolean(state.settings.autoEmotion)
+  $('#quickIntensity').disabled = !state.settings.autoEmotion
 }
 
 function renderSettings() {
@@ -250,6 +274,17 @@ function renderSettings() {
     } else if (name === 'tonePreset') {
       input = document.createElement('select')
       fillToneSelect(input, value)
+    } else if (name === 'language') {
+      input = document.createElement('select')
+      fillLanguageSelect(input, value)
+    } else if (name === 'emotionModel') {
+      input = document.createElement('select')
+      fillTextModelSelect(input, value)
+    } else if (name === 'outputFormat') {
+      input = document.createElement('select')
+      input.innerHTML =
+        '<option value="wav">WAV (بدون افت کیفیت)</option><option value="mp3">MP3 (حجم کم)</option>'
+      input.value = value
     } else if (meta.textarea) {
       input = document.createElement('textarea')
       input.rows = 3
@@ -402,6 +437,10 @@ $('#overrideChunk').addEventListener('change', (event) => {
   $('#chunkSeconds').disabled = !event.target.checked
 })
 
+$('#quickAutoEmotion').addEventListener('change', (event) => {
+  $('#quickIntensity').disabled = !event.target.checked
+})
+
 const jobSettingsOverride = () => {
   const overrides = {}
   if ($('#overrideChunk').checked) {
@@ -409,11 +448,115 @@ const jobSettingsOverride = () => {
   }
   if ($('#quickModel').value) overrides.model = $('#quickModel').value
   if ($('#quickVoice').value) overrides.voice = $('#quickVoice').value
+  if ($('#quickLanguage').value) overrides.language = $('#quickLanguage').value
+  if ($('#quickFormat').value) overrides.outputFormat = $('#quickFormat').value
   if ($('#quickTone').value) overrides.tonePreset = $('#quickTone').value
   if ($('#quickTonePrompt').value.trim()) overrides.tonePrompt = $('#quickTonePrompt').value.trim()
   overrides.autoEmotion = $('#quickAutoEmotion').checked
+  overrides.emotionIntensity = Number($('#quickIntensity').value) || 3
   return overrides
 }
+
+const emotionOptions = (selected) =>
+  (state.catalog?.emotions ?? [])
+    .map(
+      (emotion) =>
+        `<option value="${escapeHtml(emotion.id)}" ${emotion.id === selected ? 'selected' : ''}>${escapeHtml(emotion.label)} (${escapeHtml(emotion.id)})</option>`,
+    )
+    .join('')
+
+const renderEmotionRows = (rows) => {
+  $('#emotionRows').innerHTML = rows
+    .map(
+      (row) => `
+      <div class="emotion-row">
+        <span class="muted">#${row.index}</span>
+        <span class="txt" title="${escapeHtml(row.textPreview)}">${escapeHtml(row.textPreview)}</span>
+        <select data-cue-index="${row.index}">${emotionOptions(row.emotion)}</select>
+      </div>`,
+    )
+    .join('')
+  $('#emotionEditor').classList.remove('hidden')
+}
+
+const emotionOverridesFromEditor = () => {
+  if ($('#emotionEditor').classList.contains('hidden')) return undefined
+  const overrides = {}
+  document.querySelectorAll('#emotionRows select[data-cue-index]').forEach((select) => {
+    overrides[select.dataset.cueIndex] = select.value
+  })
+  return Object.keys(overrides).length ? overrides : undefined
+}
+
+$('#previewEmotions').addEventListener('click', async () => {
+  const srt = $('#srtText').value
+  if (!srt.trim()) {
+    toast('اول یک فایل SRT بده یا متنش را بچسبان', 'bad')
+    return
+  }
+  try {
+    const response = await api('POST', '/api/style/analyze', {
+      srt,
+      settings: jobSettingsOverride(),
+    })
+    renderEmotionRows(response.emotions)
+    toast(`احساسات ${response.emotions.length} خط آماده شد (مدل: ${response.model})`, 'ok')
+  } catch (error) {
+    showError(error)
+  }
+})
+
+$('#clearEmotions').addEventListener('click', () => {
+  $('#emotionEditor').classList.add('hidden')
+  $('#emotionRows').innerHTML = ''
+})
+
+$('#previewVoice').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/voice/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        settings: {
+          voice: $('#quickVoice').value,
+          model: $('#quickModel').value,
+        },
+      }),
+    })
+    if (!response.ok) {
+      const failure = await response.json()
+      const error = new Error(failure.error?.message ?? 'پیش‌نمایش صدا ناموفق بود')
+      error.code = failure.error?.code
+      throw error
+    }
+    const url = URL.createObjectURL(await response.blob())
+    const audio = new Audio(url)
+    audio.addEventListener('ended', () => URL.revokeObjectURL(url), { once: true })
+    await audio.play()
+    toast('در حال پخش نمونهٔ صدا…', 'ok')
+  } catch (error) {
+    showError(error)
+  }
+})
+
+$('#refreshModels').addEventListener('click', async () => {
+  try {
+    const response = await api('GET', '/api/models?refresh=1')
+    state.catalog.models = response.models
+    state.catalog.textModels = response.textModels
+    fillModelSelect($('#quickModel'), $('#quickModel').value)
+    const settingsSelect = document.querySelector('#setting-model')
+    if (settingsSelect) fillModelSelect(settingsSelect, settingsSelect.value)
+    toast(
+      response.warning
+        ? `مدل‌ها به‌روز شد (${response.source}): ${response.warning}`
+        : `مدل‌ها به‌روز شد: ${response.models.length} مدل TTS`,
+      response.warning ? 'bad' : 'ok',
+    )
+  } catch (error) {
+    showError(error)
+  }
+})
 
 $('#previewChunks').addEventListener('click', async () => {
   const srt = $('#srtText').value
@@ -452,6 +595,7 @@ $('#createJob').addEventListener('click', async () => {
       srt,
       name: $('#jobName').value.trim() || undefined,
       settings: jobSettingsOverride(),
+      emotionOverrides: emotionOverridesFromEditor(),
     })
     $('#createStatus').textContent = ''
     toast(`کار ${shortId(response.job.id)} ساخته شد`, 'ok')
@@ -569,7 +713,7 @@ function renderJobDetail(job, force = false) {
         ? `<h3>صوت نهایی</h3>
            <audio controls preload="none" src="/api/jobs/${encodeURIComponent(job.id)}/audio"></audio>
            <div class="actions">
-             <a class="btn small" download href="/api/jobs/${encodeURIComponent(job.id)}/audio">دانلود WAV</a>
+             <a class="btn small" download href="/api/jobs/${encodeURIComponent(job.id)}/audio">دانلود ${escapeHtml((job.result.fileName || 'output.wav').split('.').pop().toUpperCase())}</a>
            </div>`
         : ''
     }

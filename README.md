@@ -85,7 +85,8 @@ desired.)
 | GET | `/api` | Capability index and conventions |
 | GET | `/openapi.json` | OpenAPI 3.1 contract |
 | GET | `/api/health` | Server, job queue and key health |
-| GET | `/api/providers` | `gemini` (remote) and `mock` (local), plus model/voice catalogs |
+| GET | `/api/providers` | Providers plus model, voice, language, tone and emotion catalogs |
+| GET | `/api/models?refresh=1` | Discover TTS/text models from Gemini (cached 1h) |
 | GET/PATCH/DELETE | `/api/settings` | Read, update any subset, reset |
 | GET/POST | `/api/keys` | List masked keys / add one |
 | DELETE | `/api/keys/{id}` | Remove a key |
@@ -99,6 +100,7 @@ desired.)
 | POST | `/api/srt/parse` | Parse SRT into cues (no job) |
 | POST | `/api/srt/chunk` | Preview TTS chunks (no API call) |
 | POST | `/api/style/analyze` | Let a text model pick an emotion per cue |
+| POST | `/api/voice/preview` | Synthesize a short WAV voice sample |
 
 Success bodies contain `ok: true`; failures return
 `{ok: false, requestId, error: {code, message, details}}` with an HTTP status
@@ -119,6 +121,10 @@ rejected with the allowed names in `error.details`.
 | `autoEmotion` | `false` | Let a text model choose an emotion per cue |
 | `emotionModel` | `gemini-3.5-flash-lite` | Text model used for tagging |
 | `emotionBatchSize` | `120` | Cues per tagging request |
+| `emotionIntensity` | `3` | Tagger expressiveness, 1 (sparse) to 5 (dense) |
+| `language` | `auto` | Explicit spoken language (fa, en, ar, tr, …) |
+| `outputFormat` | `wav` | Final container: `wav` or `mp3` |
+| `mp3Bitrate` | `64` | MP3 bitrate in kbps (32–160) |
 | `minStyleChunkSeconds` | `5` | Do not start a style-driven chunk shorter than this |
 | `apiBase` | Gemini v1beta URL | REST base (proxies, tests) |
 | `targetChunkSeconds` | `240` | Soft target spoken length of one request |
@@ -159,6 +165,9 @@ rejected with the allowed names in `error.details`.
 
 ## Tone and emotion
 
+- `language` adds an explicit "Speak in …" instruction; `auto` lets the model detect it.
+- `emotionIntensity` (1–5) controls how often the tagger changes emotion.
+- Per-job `emotionOverrides` (`{cueIndex: emotion}`) win over AI tags; the console exposes them as editable rows after "پیش‌نمایش احساسات".
 - `tonePreset` selects one of the six reading styles (`news`, `storyteller`,
   `teacher`, `friendly`, `advertisement`, `meditation`) or `none`.
 - `tonePrompt` overrides the preset with free text; `stylePrompt` is appended as
@@ -201,6 +210,8 @@ src/geminiTransport.js  Gemini JSON transport + key rotation
 src/textModel.js  small Gemini text model for emotion tagging
 src/style.js      tone presets, emotions, tagger prompt/parser
 src/catalog.js    TTS model and voice catalogs
+src/mp3.js        MP3 encoding (lamejs)
+src/modelDiscovery.js  live Gemini model list with cache/fallback
 src/mock.js       deterministic offline provider
 src/srt.js        SubRip parser/serializer
 src/chunker.js    cue grouping and duration estimates
@@ -221,9 +232,10 @@ Runtime state lives under `--data-dir` (`settings.json`, `keys.json`,
 - Gemini TTS returns audio for the whole prompt; per-cue splitting would need a
   separate request per cue (quota-expensive).
 - `mock` mode is a tone generator, not real speech.
-- Tone and emotion are delivered as prompt instructions. `generateContent` rejects
-  the newer `speech_metadata.style` field (HTTP 400), so there is no per-word style
-  metadata; style changes are applied per chunk.
+- Tone and emotion are delivered as bracketed inline directives at the start of
+  each chunk (Gemini treats `[..]` as a delivery note, not text). `generateContent`
+  rejects the newer `speech_metadata.style` field (HTTP 400), so there is no
+  per-word style metadata; style changes are applied per chunk.
 - Emotion tagging costs one text-model request per `emotionBatchSize` cues and one
   extra TTS request per style change. Disable `autoEmotion` or raise
   `minStyleChunkSeconds` to save quota.

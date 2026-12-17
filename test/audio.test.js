@@ -7,6 +7,7 @@ import {
   resamplePcm,
   wsolaTimeStretch,
 } from '../src/audio.js'
+import { encodeMp3 } from '../src/mp3.js'
 
 const sine = (length, frequency, sampleRate = 24000, amplitude = 10000) => {
   const pcm = new Int16Array(length)
@@ -104,4 +105,12 @@ test('downmixes stereo WAV to mono', () => {
   const decoded = decodeWav(Buffer.concat([header, data]))
   assert.equal(decoded.sampleRate, 24000)
   assert.deepEqual([...decoded.pcm], [200, 300, 0])
+})
+
+test('encodes MP3 frames', () => {
+  const pcm = sine(24000, 220)
+  const mp3 = encodeMp3(pcm, 24000, 64)
+  assert.ok(mp3.length > 0)
+  assert.equal(mp3[0], 0xff)
+  assert.equal(mp3[1] & 0xe0, 0xe0)
 })
