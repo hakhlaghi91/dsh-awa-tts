@@ -443,7 +443,7 @@ export function createHandler({ store, jobs, startedAt = Date.now() }) {
 
 /** Initialize stores and listen. Port 0 picks a free port (used by tests). */
 export async function startServer({
-  port = 8787,
+  port = 8899,
   host = '127.0.0.1',
   dataDir,
   startedAt = Date.now(),

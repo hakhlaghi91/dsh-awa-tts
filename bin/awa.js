@@ -28,7 +28,7 @@ const parseArgs = (argv) => {
 }
 
 const baseUrl = () =>
-  (process.env.AWA_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '')
+  (process.env.AWA_URL || 'http://127.0.0.1:8899').replace(/\/+$/, '')
 
 const print = (value) => {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`)
@@ -92,7 +92,7 @@ const waitForJob = async (id) => {
 
 const commandServe = async (flags) => {
   const started = await startServer({
-    port: Number(flags.port ?? process.env.AWA_PORT ?? 8787),
+    port: Number(flags.port ?? process.env.AWA_PORT ?? 8899),
     host: flags.host ?? process.env.AWA_HOST ?? '127.0.0.1',
     dataDir: flags['data-dir'] ?? process.env.AWA_DATA_DIR ?? 'data',
   })
@@ -209,7 +209,7 @@ const main = async () => {
     print({
       ok: true,
       usage: [
-        'awa serve [--port 8787] [--host 127.0.0.1] [--data-dir data]',
+        'awa serve [--port 8899] [--host 127.0.0.1] [--data-dir data]',
         'awa health',
         'awa settings get|set|reset [--setting name=value ...]',
         'awa keys list|add|remove|reset [key] [--label name]',

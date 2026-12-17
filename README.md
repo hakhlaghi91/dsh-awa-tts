@@ -24,34 +24,34 @@ TTS render it with rotating API keys, and get back one time-aligned WAV file.
 ## Quick start
 
 ```bash
-node bin/awa.js serve --port 8787 --data-dir data
+node bin/awa.js serve --port 8899 --data-dir data
 ```
 
 Then, from another shell:
 
 ```bash
 # A dry run without any API key
-curl -s -X PATCH http://127.0.0.1:8787/api/settings \
+curl -s -X PATCH http://127.0.0.1:8899/api/settings \
   -H 'content-type: application/json' -d '{"mock": true}'
 
 # Create a job from an SRT file
 jq -Rs '{srt: ., name: "my video"}' subtitles.srt \
-  | curl -s -X POST http://127.0.0.1:8787/api/jobs \
+  | curl -s -X POST http://127.0.0.1:8899/api/jobs \
       -H 'content-type: application/json' --data-binary @- | jq
 
 # Poll, read errors and logs, then download the WAV
-curl -s http://127.0.0.1:8787/api/jobs/job_1a2b3c4d5e6f | jq '.job.status'
-curl -s http://127.0.0.1:8787/api/jobs/job_1a2b3c4d5e6f/errors | jq
-curl -s http://127.0.0.1:8787/api/jobs/job_1a2b3c4d5e6f/logs | jq
-curl -s -o out.wav http://127.0.0.1:8787/api/jobs/job_1a2b3c4d5e6f/audio
+curl -s http://127.0.0.1:8899/api/jobs/job_1a2b3c4d5e6f | jq '.job.status'
+curl -s http://127.0.0.1:8899/api/jobs/job_1a2b3c4d5e6f/errors | jq
+curl -s http://127.0.0.1:8899/api/jobs/job_1a2b3c4d5e6f/logs | jq
+curl -s -o out.wav http://127.0.0.1:8899/api/jobs/job_1a2b3c4d5e6f/audio
 ```
 
 Add real Gemini keys (any number):
 
 ```bash
-curl -s -X POST http://127.0.0.1:8787/api/keys \
+curl -s -X POST http://127.0.0.1:8899/api/keys \
   -H 'content-type: application/json' -d '{"key":"AIza...","label":"account 1"}'
-curl -s http://127.0.0.1:8787/api/keys | jq
+curl -s http://127.0.0.1:8899/api/keys | jq
 ```
 
 ## API
@@ -122,10 +122,10 @@ rejected with the allowed names in `error.details`.
 
 ## CLI
 
-The CLI talks to a running server (`AWA_URL`, default `http://127.0.0.1:8787`).
+The CLI talks to a running server (`AWA_URL`, default `http://127.0.0.1:8899`).
 
 ```bash
-awa serve --port 8787 --data-dir data
+awa serve --port 8899 --data-dir data
 awa health
 awa settings get
 awa settings set mock=true targetChunkSeconds=120
