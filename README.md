@@ -6,8 +6,9 @@ TTS render it with rotating API keys, and get back one time-aligned WAV file.
 خلاصهٔ فارسی: این پروژه فایل زیرنویس SRT را می‌گیرد، آن را به قطعات چنددقیقه‌ای
 گروه‌بندی می‌کند، با کلیدهای API چرخشی به Gemini TTS می‌فرستد، سرعت قطعات را در
 صورت لزوم بدون تغییر تن صدا اصلاح می‌کند و در نهایت یک فایل صوتی هم‌زمان‌شده با
-زیرنویس می‌سازد. همهٔ تنظیمات، وضعیت کارها و خطاها از طریق یک API JSON قابل
-کنترل هستند.
+زیرنویس می‌سازد. لحن و سبک خوانش (گوینده خبر، راوی داستان، مدرس و …) قابل انتخاب
+است و یک مدل متنی می‌تواند برای هر خط زیرنویس احساس مناسب را خودش تشخیص دهد.
+همهٔ تنظیمات، وضعیت کارها و خطاها از طریق یک API JSON قابل کنترل هستند.
 
 ## Why agent-first
 
@@ -62,9 +63,10 @@ curl -s http://127.0.0.1:8899/api/keys | jq
 
 The server ships a small RTL Persian console at `/` with no build step:
 
-- **تولید صوت** — upload or paste SRT, preview chunks, create a job.
-- **کارها** — live progress, structured errors, logs, audio player/download,
-  cancel and delete.
+- **تولید صوت** — upload or paste SRT, preview chunks, pick tone/voice/model,
+  enable AI emotion tagging, create a job.
+- **کارها** — live progress, structured errors, logs, detected emotions, audio
+  player/download, cancel and delete.
 - **کلیدها** — add/remove/reset Gemini keys with masked display and health.
 - **تنظیمات** — every setting editable, with defaults and reset. Model (4 TTS
   models) and voice (30 Gemini voices, grouped by gender) are dropdowns.
@@ -96,6 +98,7 @@ desired.)
 | POST | `/api/jobs/{id}/cancel` | Cancel queued or running work |
 | POST | `/api/srt/parse` | Parse SRT into cues (no job) |
 | POST | `/api/srt/chunk` | Preview TTS chunks (no API call) |
+| POST | `/api/style/analyze` | Let a text model pick an emotion per cue |
 
 Success bodies contain `ok: true`; failures return
 `{ok: false, requestId, error: {code, message, details}}` with an HTTP status
@@ -110,7 +113,13 @@ rejected with the allowed names in `error.details`.
 |---|---|---|
 | `model` | `gemini-3.8-flash-tts` | Gemini TTS model |
 | `voice` | `Kore` | Prebuilt voice name |
-| `stylePrompt` | `""` | Acting/style instruction prepended to text |
+| `tonePreset` | `none` | Reading tone: `none`, `news`, `storyteller`, `teacher`, `friendly`, `advertisement`, `meditation` |
+| `tonePrompt` | `""` | Custom tone instruction; overrides the preset |
+| `stylePrompt` | `""` | Low-level extra style instruction |
+| `autoEmotion` | `false` | Let a text model choose an emotion per cue |
+| `emotionModel` | `gemini-3.5-flash-lite` | Text model used for tagging |
+| `emotionBatchSize` | `120` | Cues per tagging request |
+| `minStyleChunkSeconds` | `5` | Do not start a style-driven chunk shorter than this |
 | `apiBase` | Gemini v1beta URL | REST base (proxies, tests) |
 | `targetChunkSeconds` | `240` | Soft target spoken length of one request |
 | `maxChunkChars` | `6000` | Hard character cap per request |
@@ -129,18 +138,38 @@ rejected with the allowed names in `error.details`.
 ## How a job runs
 
 1. **Parse** the SRT (BOM, CRLF, dot/comma milliseconds, multiline cues).
-2. **Chunk** consecutive cues until `targetChunkSeconds` (estimated) or
-   `maxChunkChars` would be exceeded. One 4-minute chunk saves API quota
-   compared with one request per subtitle line.
-3. **Synthesize** each chunk with the next healthy key. A `429`/quota response
-   cools that key down and the same chunk is retried with the next key; auth
-   failures exhaust a key until it is reset.
-4. **Fit** the generated audio into the chunk's subtitle span. If it is longer
+2. **Tag emotions** (optional, `autoEmotion`): a Gemini text model reads the
+   cues in batches and assigns one delivery emotion to each. In `mock` mode a
+   deterministic heuristic is used instead. A tagging failure is recorded but
+   does not fail the job.
+3. **Chunk** consecutive cues until `targetChunkSeconds` (estimated) or
+   `maxChunkChars` would be exceeded; with emotion tagging, a chunk also ends
+   where the emotion changes (after `minStyleChunkSeconds`). One 4-minute chunk
+   saves API quota compared with one request per subtitle line.
+4. **Synthesize** each chunk with the next healthy key and its composed style
+   (tone preset or custom prompt + emotion). A `429`/quota response cools that
+   key down and the same chunk is retried with the next key; auth failures
+   exhaust a key until it is reset.
+5. **Fit** the generated audio into the chunk's subtitle span. If it is longer
    than the span, WSOLA time-stretching shortens it (up to `maxTimeStretch`)
    without changing pitch. Only audio that still does not fit is trimmed, and
    that is recorded as an `AUDIO_TRIMMED` error.
-5. **Assemble** every chunk on one timeline at its own cue start, mix overlaps,
+6. **Assemble** every chunk on one timeline at its own cue start, mix overlaps,
    pad gaps with silence, keep trailing subtitle time silent, then encode WAV.
+
+## Tone and emotion
+
+- `tonePreset` selects one of the six reading styles (`news`, `storyteller`,
+  `teacher`, `friendly`, `advertisement`, `meditation`) or `none`.
+- `tonePrompt` overrides the preset with free text; `stylePrompt` is appended as
+  a low-level instruction.
+- `autoEmotion: true` runs a Gemini text model over the cues and assigns one of
+  26 emotions to each. The chunker then starts a new TTS request where the
+  emotion changes, so each chunk is performed with the matching delivery.
+- `POST /api/style/analyze` previews the tags for an SRT (or plain text lines)
+  without creating a job.
+- In `mock` mode tagging uses a deterministic heuristic, so the whole flow works
+  offline.
 
 ## CLI
 
@@ -168,6 +197,10 @@ src/server.js     zero-dependency JSON HTTP API + static console
 src/settings.js   settings schema/validation + key storage
 src/keys.js       key rotation and health
 src/gemini.js     Gemini TTS provider (generateContent, AUDIO)
+src/geminiTransport.js  Gemini JSON transport + key rotation
+src/textModel.js  small Gemini text model for emotion tagging
+src/style.js      tone presets, emotions, tagger prompt/parser
+src/catalog.js    TTS model and voice catalogs
 src/mock.js       deterministic offline provider
 src/srt.js        SubRip parser/serializer
 src/chunker.js    cue grouping and duration estimates
@@ -188,6 +221,12 @@ Runtime state lives under `--data-dir` (`settings.json`, `keys.json`,
 - Gemini TTS returns audio for the whole prompt; per-cue splitting would need a
   separate request per cue (quota-expensive).
 - `mock` mode is a tone generator, not real speech.
+- Tone and emotion are delivered as prompt instructions. `generateContent` rejects
+  the newer `speech_metadata.style` field (HTTP 400), so there is no per-word style
+  metadata; style changes are applied per chunk.
+- Emotion tagging costs one text-model request per `emotionBatchSize` cues and one
+  extra TTS request per style change. Disable `autoEmotion` or raise
+  `minStyleChunkSeconds` to save quota.
 
 ## Tests
 

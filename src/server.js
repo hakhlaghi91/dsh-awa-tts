@@ -6,10 +6,12 @@ import { fileURLToPath } from 'node:url'
 import { AwaError, statusForError, toErrorJson } from './errors.js'
 import { JobManager } from './jobs.js'
 import { buildOpenApi } from './openapi.js'
-import { SettingsStore, DEFAULT_SETTINGS } from './settings.js'
+import { SettingsStore, DEFAULT_SETTINGS, mergeSettings } from './settings.js'
 import { parseSrt } from './srt.js'
 import { chunkCues, summarizeChunks } from './chunker.js'
 import { TTS_MODELS, VOICES } from './catalog.js'
+import { DEFAULT_TEXT_MODELS } from './textModel.js'
+import { EMOTIONS, TONE_PRESETS, tagCuesWithAi } from './style.js'
 
 const VERSION = '0.1.0'
 const BODY_LIMIT = 20 * 1024 * 1024
@@ -164,6 +166,7 @@ export function createHandler({
           'POST /api/jobs/{id}/cancel',
           'POST /api/srt/parse',
           'POST /api/srt/chunk',
+          'POST /api/style/analyze',
         ],
       }),
     },
@@ -214,6 +217,9 @@ export function createHandler({
         active: store.get().mock ? 'mock' : 'gemini',
         models: TTS_MODELS,
         voices: VOICES,
+        tones: TONE_PRESETS,
+        emotions: EMOTIONS,
+        textModels: DEFAULT_TEXT_MODELS,
         defaults: { model: DEFAULT_SETTINGS.model, voice: DEFAULT_SETTINGS.voice },
       }),
     },
@@ -399,6 +405,45 @@ export function createHandler({
           cueCount: cues.length,
           durationSeconds: Math.max(...cues.map((cue) => cue.end)),
           cues,
+        }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/style\/analyze$/,
+      handler: async ({ body }) => {
+        let cues
+        if (typeof body.srt === 'string') {
+          cues = parseSrt(body.srt)
+        } else if (typeof body.text === 'string' && body.text.trim()) {
+          cues = body.text
+            .split(/\n+/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((text, index) => ({ index: index + 1, start: 0, end: 0, text }))
+        } else {
+          throw new AwaError('VALIDATION_ERROR', 'Provide "srt" or "text".', {
+            fields: ['srt', 'text'],
+          })
+        }
+        const settings = mergeSettings(store.get(), body.settings ?? {})
+        const tagged = await tagCuesWithAi({
+          cues,
+          settings,
+          keyPool: jobs.keyPool(),
+        })
+        const byIndex = new Map(tagged.emotions.map((row) => [row.index, row]))
+        return {
+          ok: true,
+          model: tagged.model,
+          batchCount: tagged.batchCount,
+          emotions: cues.map((cue) => ({
+            index: cue.index,
+            start: cue.start,
+            end: cue.end,
+            textPreview: cue.text.replace(/\s+/g, ' ').slice(0, 90),
+            ...(byIndex.get(cue.index) ?? { emotion: 'neutral', note: null }),
+          })),
         }
       },
     },

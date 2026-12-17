@@ -178,6 +178,27 @@ export function buildOpenApi({ version, url }) {
           responses: { 200: ok('Chunk preview'), 400: errorResponse },
         },
       },
+      '/api/style/analyze': {
+        post: {
+          summary: 'Preview per-cue emotion tags from a text model',
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              properties: {
+                srt: { type: 'string' },
+                text: { type: 'string', description: 'One cue per line when srt is absent' },
+                settings: { type: 'object', additionalProperties: true },
+              },
+            }),
+          },
+          responses: {
+            200: ok('Emotion tags in cue order'),
+            400: errorResponse,
+            502: errorResponse,
+          },
+        },
+      },
     },
     components: {
       schemas: {

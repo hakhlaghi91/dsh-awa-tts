@@ -67,6 +67,20 @@
               <select id="quickVoice"></select>
             </label>
           </div>
+          <div class="row">
+            <label class="field grow">
+              <span>لحن و سبک خوانش</span>
+              <select id="quickTone"></select>
+            </label>
+            <label class="check">
+              <input id="quickAutoEmotion" type="checkbox" />
+              <span>درج احساسات با AI</span>
+            </label>
+          </div>
+          <label class="field">
+            <span>توضیح لحن (اختیاری، جایگزین انتخاب بالا)</span>
+            <textarea id="quickTonePrompt" rows="2" class="rtl" placeholder="مثلاً: با لحن راوی داستان، آرام و با مکث‌های طبیعی بخوان؛ روی کلمات مهم تأکید کن…"></textarea>
+          </label>
           <div class="actions">
             <button id="createJob" class="btn primary">ساخت صوت</button>
             <button id="previewChunks" class="btn ghost">پیش‌نمایش چانک‌ها</button>

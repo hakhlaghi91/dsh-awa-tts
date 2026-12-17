@@ -2,14 +2,27 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AwaError } from './errors.js'
 import { isPlainObject, maskSecret, newId, writeJsonAtomic } from './util.js'
+import { TONE_PRESET_IDS } from './style.js'
 
 export const DEFAULT_SETTINGS = Object.freeze({
   /** Gemini TTS model used for every request. */
   model: 'gemini-3.8-flash-tts',
   /** Prebuilt Gemini voice name. */
   voice: 'Kore',
-  /** Optional acting/style instruction prepended to the text. */
+  /** Reading style preset (see GET /api/providers). */
+  tonePreset: 'none',
+  /** Custom tone instruction; overrides the preset when non-empty. */
+  tonePrompt: '',
+  /** Low-level extra style instruction. */
   stylePrompt: '',
+  /** Let a text model choose an emotion per subtitle cue. */
+  autoEmotion: false,
+  /** Gemini text model used for emotion tagging. */
+  emotionModel: 'gemini-3.5-flash-lite',
+  /** Cues per tagging request. */
+  emotionBatchSize: 120,
+  /** Do not start a style-driven chunk shorter than this. */
+  minStyleChunkSeconds: 5,
   /** REST base URL; overridable for proxies and tests. */
   apiBase: 'https://generativelanguage.googleapis.com/v1beta',
   /** Soft target for the estimated spoken duration of one TTS request. */
@@ -43,7 +56,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
 const RULES = {
   model: { type: 'string', minLength: 1, maxLength: 200 },
   voice: { type: 'string', minLength: 1, maxLength: 100 },
+  tonePreset: { type: 'string', values: TONE_PRESET_IDS },
+  tonePrompt: { type: 'string', maxLength: 2000 },
   stylePrompt: { type: 'string', maxLength: 2000 },
+  autoEmotion: { type: 'boolean' },
+  emotionModel: { type: 'string', minLength: 1, maxLength: 200 },
+  emotionBatchSize: { type: 'number', min: 20, max: 400, integer: true },
+  minStyleChunkSeconds: { type: 'number', min: 0, max: 60 },
   apiBase: { type: 'url' },
   targetChunkSeconds: { type: 'number', min: 10, max: 480 },
   maxChunkChars: { type: 'number', min: 200, max: 8000, integer: true },
@@ -67,6 +86,16 @@ function validateSetting(name, value) {
       setting: name,
       allowed: Object.keys(RULES),
     })
+  }
+  if (rule.values) {
+    if (typeof value !== 'string' || !rule.values.includes(value)) {
+      throw new AwaError('VALIDATION_ERROR', `Setting "${name}" must be one of the allowed values.`, {
+        setting: name,
+        allowed: rule.values,
+        received: value,
+      })
+    }
+    return value
   }
   if (rule.type === 'boolean') {
     if (typeof value !== 'boolean') {

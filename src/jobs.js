@@ -8,6 +8,7 @@ import { KeyPool } from './keys.js'
 import { MockTtsProvider } from './mock.js'
 import { mergeSettings } from './settings.js'
 import { parseSrt } from './srt.js'
+import { buildStylePrompt, countEmotions, tagCuesWithAi } from './style.js'
 import { newId, percent, round, writeJsonAtomic } from './util.js'
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled'])
@@ -49,19 +50,19 @@ export class JobManager {
     this.queue = []
     this.running = new Set()
     this.controllers = new Map()
-    this.keyPool = null
+    this.keyPoolInstance = null
   }
 
-  #keyPool() {
+  keyPool() {
     const settings = this.store.get()
-    this.keyPool ??= new KeyPool({
+    this.keyPoolInstance ??= new KeyPool({
       store: this.store,
       cooldownSeconds: settings.keyCooldownSeconds,
       maxFailures: settings.maxKeyFailures,
     })
-    this.keyPool.cooldownSeconds = settings.keyCooldownSeconds
-    this.keyPool.maxFailures = settings.maxKeyFailures
-    return this.keyPool
+    this.keyPoolInstance.cooldownSeconds = settings.keyCooldownSeconds
+    this.keyPoolInstance.maxFailures = settings.maxKeyFailures
+    return this.keyPoolInstance
   }
 
   async load() {
@@ -185,6 +186,7 @@ export class JobManager {
       ...jobSummary(job),
       settings: job.settings,
       chunks: job.input.chunks,
+      emotions: job.emotions ?? [],
       errors: job.errors,
       logs: job.logs.slice(-100),
       result: job.result,
@@ -291,11 +293,55 @@ export class JobManager {
     job.progress.stage = 'preparing'
     this.#log(job, 'info', 'job_started', { provider: job.provider })
     try {
-      const chunks = chunkCues(job.cues, settings)
+      let styleByCue = null
+      if (settings.autoEmotion) {
+        job.progress.stage = 'tagging'
+        this.#log(job, 'info', 'emotion_tagging_started', {
+          cueCount: job.cues.length,
+          model: settings.emotionModel,
+          mock: settings.mock,
+        })
+        try {
+          const tagged = await tagCuesWithAi({
+            cues: job.cues,
+            settings,
+            keyPool: this.keyPool(),
+            signal: controller.signal,
+            onProgress: (progress) =>
+              this.#log(job, 'debug', 'emotion_tagging_progress', progress),
+          })
+          job.emotions = tagged.emotions
+          styleByCue = new Map(
+            tagged.emotions.map((row) => [row.index, row.emotion]),
+          )
+          this.#log(job, 'info', 'emotion_tagging_done', {
+            model: tagged.model,
+            batchCount: tagged.batchCount,
+            counts: countEmotions(tagged.emotions),
+          })
+        } catch (error) {
+          if (error?.code === 'JOB_CANCELLED') throw error
+          const json = toErrorJson(error)
+          job.errors.push({
+            ...json,
+            stage: 'tagging',
+            at: new Date().toISOString(),
+          })
+          this.#log(job, 'warn', 'emotion_tagging_failed', json)
+        }
+      }
+
+      const styleForCue = styleByCue
+        ? (cue) => styleByCue.get(cue.index) ?? 'neutral'
+        : undefined
+      const chunks = chunkCues(job.cues, { ...settings, styleForCue })
       job.progress.chunksTotal = chunks.length
+      job.input.chunkCount = chunks.length
+      job.input.chunks = summarizeChunks(chunks)
+      await this.#save(job)
       const provider = settings.mock
         ? new MockTtsProvider()
-        : new GeminiTtsProvider({ keyPool: this.#keyPool() })
+        : new GeminiTtsProvider({ keyPool: this.keyPool() })
       const timeline = new Timeline(settings.sampleRate)
       const chunkResults = []
       let lastCueEnd = 0
@@ -310,10 +356,12 @@ export class JobManager {
           chunk: chunk.index,
           cueCount: chunk.cueCount,
           estimatedSeconds: chunk.estimatedSeconds,
+          style: chunk.style ?? null,
         })
+        const chunkStyle = buildStylePrompt(settings, chunk.style)
         const generated = await provider.synthesize({
           text: chunk.text,
-          settings,
+          settings: { ...settings, stylePrompt: chunkStyle },
           signal: controller.signal,
           onAttempt: (attempt) =>
             this.#log(job, 'debug', 'tts_attempt', {
@@ -366,6 +414,7 @@ export class JobManager {
         lastCueEnd = Math.max(lastCueEnd, chunk.end)
         chunkResults.push({
           index: chunk.index,
+          style: chunk.style ?? null,
           start: round(chunk.start),
           end: round(chunk.end),
           targetSeconds: round(targetSeconds),

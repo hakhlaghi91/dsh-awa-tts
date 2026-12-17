@@ -163,7 +163,13 @@ async function loadSettings() {
 async function ensureCatalog() {
   if (state.catalog) return state.catalog
   const response = await api('GET', '/api/providers')
-  state.catalog = { models: response.models ?? [], voices: response.voices ?? [] }
+  state.catalog = {
+    models: response.models ?? [],
+    voices: response.voices ?? [],
+    tones: response.tones ?? [],
+    emotions: response.emotions ?? [],
+    textModels: response.textModels ?? [],
+  }
   return state.catalog
 }
 
@@ -193,10 +199,22 @@ function fillVoiceSelect(select, value) {
   if (value) select.value = value
 }
 
+function fillToneSelect(select, value) {
+  select.innerHTML = (state.catalog?.tones ?? [])
+    .map(
+      (tone) =>
+        `<option value="${escapeHtml(tone.id)}" title="${escapeHtml(tone.hint)}">${escapeHtml(tone.label)}</option>`,
+    )
+    .join('')
+  if (value) select.value = value
+}
+
 function refreshQuickSelects() {
   if (!state.settings || !state.catalog) return
   fillModelSelect($('#quickModel'), state.settings.model)
   fillVoiceSelect($('#quickVoice'), state.settings.voice)
+  fillToneSelect($('#quickTone'), state.settings.tonePreset)
+  $('#quickAutoEmotion').checked = Boolean(state.settings.autoEmotion)
 }
 
 function renderSettings() {
@@ -229,6 +247,9 @@ function renderSettings() {
     } else if (name === 'voice') {
       input = document.createElement('select')
       fillVoiceSelect(input, value)
+    } else if (name === 'tonePreset') {
+      input = document.createElement('select')
+      fillToneSelect(input, value)
     } else if (meta.textarea) {
       input = document.createElement('textarea')
       input.rows = 3
@@ -388,7 +409,10 @@ const jobSettingsOverride = () => {
   }
   if ($('#quickModel').value) overrides.model = $('#quickModel').value
   if ($('#quickVoice').value) overrides.voice = $('#quickVoice').value
-  return Object.keys(overrides).length > 0 ? overrides : undefined
+  if ($('#quickTone').value) overrides.tonePreset = $('#quickTone').value
+  if ($('#quickTonePrompt').value.trim()) overrides.tonePrompt = $('#quickTonePrompt').value.trim()
+  overrides.autoEmotion = $('#quickAutoEmotion').checked
+  return overrides
 }
 
 $('#previewChunks').addEventListener('click', async () => {
@@ -554,6 +578,19 @@ function renderJobDetail(job, force = false) {
       ${terminal ? `<button class="btn small danger" data-job-action="delete" data-id="${escapeHtml(job.id)}">حذف کار</button>` : ''}
       <button class="btn small ghost" data-job-action="refresh" data-id="${escapeHtml(job.id)}">به‌روزرسانی</button>
     </div>
+    ${
+      job.emotions?.length
+        ? `<details>
+             <summary class="muted small">احساسات تشخیص‌داده‌شده (${job.emotions.length})</summary>
+             <div class="emotion-list">${job.emotions
+               .map(
+                 (row) =>
+                   `<span class="badge">#${row.index} ${escapeHtml(row.emotion)}</span>`,
+               )
+               .join('')}</div>
+           </details>`
+        : ''
+    }
     <details ${logs.length ? '' : 'hidden'}>
       <summary class="muted small">لاگ‌های اخیر (${logs.length})</summary>
       <pre class="code">${escapeHtml(logs.map((entry) => `${entry.at}  ${entry.level.toUpperCase()}  ${entry.message}${entry.data ? `  ${JSON.stringify(entry.data)}` : ''}`).join('\n'))}</pre>

@@ -72,6 +72,8 @@ describe('agent HTTP API', () => {
     const providers = await call('GET', '/api/providers')
     assert.equal(providers.json.models.length, 4)
     assert.equal(providers.json.voices.length, 30)
+    assert.equal(providers.json.tones.length, 7)
+    assert.equal(providers.json.emotions.length, 26)
     assert.ok(providers.json.models.some((model) => model.id === 'gemini-3.8-flash-tts'))
     assert.ok(providers.json.voices.some((voice) => voice.id === 'Kore' && voice.gender === 'f'))
 
@@ -107,6 +109,17 @@ describe('agent HTTP API', () => {
     const read = await call('GET', '/api/settings')
     assert.equal(read.json.settings.targetChunkSeconds, 10)
     assert.equal(read.json.defaults.targetChunkSeconds, 240)
+  })
+
+  it('analyzes cue emotions in mock mode', async () => {
+    const analyzed = await call('POST', '/api/style/analyze', {
+      srt: SRT,
+      settings: { mock: true },
+    })
+    assert.equal(analyzed.status, 200)
+    assert.equal(analyzed.json.model, 'heuristic')
+    assert.equal(analyzed.json.emotions.length, 2)
+    assert.ok(analyzed.json.emotions.every((row) => row.emotion))
   })
 
   it('adds, masks, lists and removes API keys', async () => {
@@ -218,6 +231,40 @@ describe('agent HTTP API', () => {
     const audio = await call('GET', `/api/jobs/${id}/audio`)
     assert.equal(audio.status, 409)
     assert.equal(audio.json.error.code, 'JOB_NOT_READY')
+    await call('DELETE', `/api/jobs/${id}`)
+  })
+
+  it('tags emotions per cue and splits chunks by style', async () => {
+    const styledSrt = `1
+00:00:00,000 --> 00:00:03,000
+چرا این اتفاق افتاد؟
+
+2
+00:00:03,000 --> 00:00:06,000
+این فوق‌العاده است!
+
+3
+00:00:06,000 --> 00:00:09,000
+دوباره چرا؟`
+    const created = await call('POST', '/api/jobs', {
+      srt: styledSrt,
+      settings: { autoEmotion: true, minStyleChunkSeconds: 0 },
+    })
+    assert.equal(created.status, 201)
+    const id = created.json.job.id
+    let job
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      job = (await call('GET', `/api/jobs/${id}`)).json.job
+      if (['succeeded', 'failed', 'cancelled'].includes(job.status)) break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.equal(job.status, 'succeeded', JSON.stringify(job.errors))
+    assert.equal(job.emotions.length, 3)
+    assert.deepEqual(
+      job.emotions.map((row) => row.emotion),
+      ['curious', 'excited', 'curious'],
+    )
+    assert.equal(job.progress.chunksTotal, 3)
     await call('DELETE', `/api/jobs/${id}`)
   })
 

@@ -29,6 +29,9 @@ export function chunkCues(cues, options = {}) {
   const targetSeconds = options.targetChunkSeconds ?? options.targetSeconds ?? 240
   const maxChars = options.maxChunkChars ?? options.maxChars ?? 6000
   const charsPerSecond = options.charsPerSecond ?? 13
+  const styleForCue =
+    typeof options.styleForCue === 'function' ? options.styleForCue : null
+  const minStyleChunkSeconds = options.minStyleChunkSeconds ?? 0
   const chunks = []
   let current = null
 
@@ -42,6 +45,7 @@ export function chunkCues(cues, options = {}) {
       estimatedSeconds: round(current.estimatedSeconds),
       text: current.texts.join(' '),
       cueCount: current.cues.length,
+      style: current.style ?? null,
       cues: current.cues,
     })
     current = null
@@ -51,10 +55,14 @@ export function chunkCues(cues, options = {}) {
     const text = plainText(cue.text)
     if (!text) continue
     const estimated = estimateSpeechSeconds(text, charsPerSecond)
+    const style = styleForCue ? styleForCue(cue) : null
     if (
       current &&
       (current.estimatedSeconds + estimated > targetSeconds ||
-        current.chars + text.length > maxChars)
+        current.chars + text.length > maxChars ||
+        (styleForCue &&
+          current.style !== style &&
+          current.end - current.start >= minStyleChunkSeconds))
     ) {
       flush()
     }
@@ -66,6 +74,7 @@ export function chunkCues(cues, options = {}) {
         cues: [],
         estimatedSeconds: 0,
         chars: 0,
+        style,
       }
     }
     current.cues.push(cue)
@@ -88,6 +97,7 @@ export function summarizeChunks(chunks) {
     estimatedSeconds: chunk.estimatedSeconds,
     cueCount: chunk.cueCount,
     textChars: chunk.text.length,
+    style: chunk.style ?? null,
     textPreview:
       chunk.text.length > 120 ? `${chunk.text.slice(0, 117)}…` : chunk.text,
   }))

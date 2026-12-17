@@ -86,7 +86,7 @@ curl -s -o out.wav $BASE/api/jobs/$JOB/audio
 | GET | `/api` | Endpoint list, conventions, version |
 | GET | `/openapi.json` | OpenAPI 3.1 document |
 | GET | `/api/health` | Uptime, queue, key counts, active provider |
-| GET | `/api/providers` | Providers plus the `models` (4) and `voices` (30) catalogs |
+| GET | `/api/providers` | Providers plus `models` (4), `voices` (30), `tones` (7), `emotions` (26) and `textModels` |
 
 `GET /api/health` example:
 
@@ -191,13 +191,28 @@ curl -s -X POST $BASE/api/srt/chunk -H 'content-type: application/json' \
 
 Use `/api/srt/chunk` before a real run to predict request count and quota use.
 
+Preview AI emotion tags (uses one text-model request per batch; in mock mode it is a local heuristic):
+
+```bash
+curl -s -X POST $BASE/api/style/analyze -H 'content-type: application/json' \
+  -d "{\"srt\": $(jq -Rs . subs.srt)}" | jq '.emotions[:5]'
+```
+
+The request accepts `srt` or `text` (one cue per line) and an optional `settings` override object. The response keeps cue order and adds `emotion`, `note` and `textPreview`.
+
 ## 5. Settings reference
 
 | Name | Type | Default | Range | Effect |
 |---|---|---|---|---|
 | `model` | string | `gemini-3.8-flash-tts` | non-empty | TTS model; known ids come from `GET /api/providers` |
 | `voice` | string | `Kore` | non-empty | Prebuilt voice name; 30 known voices come from `GET /api/providers` |
-| `stylePrompt` | string | `""` | ≤ 2000 | Acting/style instruction prepended to text |
+| `tonePreset` | enum | `none` | none/news/storyteller/teacher/friendly/advertisement/meditation | Reading tone; see `tones` in `GET /api/providers` |
+| `tonePrompt` | string | `""` | ≤ 2000 | Custom tone; overrides the preset |
+| `stylePrompt` | string | `""` | ≤ 2000 | Low-level extra style instruction |
+| `autoEmotion` | boolean | `false` | — | Let a text model assign an emotion per cue |
+| `emotionModel` | string | `gemini-3.5-flash-lite` | non-empty | Text model used for tagging |
+| `emotionBatchSize` | integer | `120` | 20–400 | Cues per tagging request |
+| `minStyleChunkSeconds` | number | `5` | 0–60 | Shortest style-driven chunk |
 | `apiBase` | URL | Gemini v1beta | http(s) | REST base (proxy/test) |
 | `targetChunkSeconds` | number | `240` | 10–480 | Soft chunk length; lower = tighter sync, more requests |
 | `maxChunkChars` | integer | `6000` | 200–8000 | Hard text cap per request |
@@ -241,6 +256,7 @@ A 4-minute chunk was verified live with Gemini 3.8 TTS and produced a single
 | `JOB_CANCELLED` | 409 | The job was cancelled | Expected |
 | `QUOTA_EXHAUSTED` | 429 | Every key cooling/exhausted | Wait `retryAfterSeconds`, add keys, or reset keys |
 | `GEMINI_HTTP_ERROR` | 502 | Gemini rejected the request (model/voice/format) | Read `details.status`/`details.message` |
+| `EMOTION_TAGGER_ERROR` | 502 | The tagger output was not valid JSON | Retry, switch `emotionModel`, or disable `autoEmotion` |
 | `PROVIDER_UNAVAILABLE` | 503 | Network/5xx from Gemini | Retry later |
 | `REQUEST_TIMEOUT` | 504 | No answer within the timeout | Raise `requestTimeoutSeconds` or retry |
 | `INTERNAL_ERROR` | 500 | Unexpected server bug | Report with `requestId` |
@@ -251,6 +267,8 @@ Per-job error records can also carry:
 |---|---|
 | `AUDIO_TRIMMED` | A chunk stayed longer than its span even after max stretch; its tail was cut. Lower `targetChunkSeconds` or raise `maxTimeStretch`. |
 | `SERVER_RESTARTED` | The process stopped while the job was running. |
+| `EMOTION_TAGGING_FAILED` | AI emotion tagging failed; the job continued with the base tone only. |
+| `EMOTION_TAGGER_ERROR` | The text model returned unusable JSON for emotion tags. |
 
 ## 7. Job lifecycle
 
@@ -262,8 +280,8 @@ queued → running → succeeded
    └→ cancelled (cancel before start)
 ```
 
-Progress stages: `queued`, `preparing`, `synthesizing`, `assembling`, `done`,
-`failed`, `cancelled`. Poll every 1–3 seconds; `progress.percent` is 0–100 and
+Progress stages: `queued`, `preparing`, `tagging`, `synthesizing`,
+`assembling`, `done`, `failed`, `cancelled`. Poll every 1–3 seconds; `progress.percent` is 0–100 and
 `progress.chunksDone/chunksTotal` is the reliable measure.
 
 Cancellation is cooperative: `POST /cancel` aborts the in-flight Gemini request
@@ -348,6 +366,8 @@ assembly, WAV) runs without keys or network. Turn it off before real use.
 | Output shorter than expected | Last subtitle ends early | Expected: output covers subtitle end |
 | Audio endpoint `409` after success | `keepJobAudio=false` | Enable it and rerun |
 | `AUDIO_TRIMMED` errors | Chunks too dense for their span | Lower `targetChunkSeconds`, raise `maxTimeStretch` |
+| `EMOTION_TAGGING_FAILED` | Text model unavailable or bad JSON | Check `emotionModel`, keys, or set `autoEmotion=false` |
+| Emotion chunks feel too short | Every style change starts a request | Raise `minStyleChunkSeconds` or lower emotion variety in the tagger prompt |
 | Job stuck in `running` after restart | Process died | It is marked `failed` with `SERVER_RESTARTED` on next boot |
 | `404` on `/` | Old build without the UI | Update to a version that ships `public/` |
 
