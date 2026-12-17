@@ -1,49 +1,62 @@
 # Agent guide: driving Awa TTS
 
-This document is the complete operating manual for an agent that uses the
-`awa-tts` service. Everything here is reachable through the JSON HTTP API; the
-web console at `/` uses exactly the same endpoints.
+Complete operating manual for an agent that uses the `awa-tts` service. Every
+capability described here is reachable through the JSON HTTP API; the web
+console at `/` uses exactly the same endpoints.
 
-- Base URL: `http://127.0.0.1:8899` by default (`AWA_URL` in the CLI).
-- Contract: `GET /openapi.json`; capability index: `GET /api`.
-- All request and response bodies are JSON objects, except the WAV download.
-- Never send API keys anywhere except `POST /api/keys`. Keys are stored on the
-  server at `data/keys.json` (mode `0600`) and are only ever returned masked.
+- **Base URL:** `http://127.0.0.1:8899` by default (`AWA_URL` in the CLI).
+- **Contract:** `GET /openapi.json`; capability index: `GET /api`.
+- **Runtime:** Node.js ≥ 22, zero required services, state under `--data-dir`.
+- All request/response bodies are JSON objects, except audio downloads and the
+  voice-preview sample (binary WAV).
+- API keys are stored on the server in `data/keys.json` (mode `0600`) and are
+  only ever returned masked.
+
+---
 
 ## 1. Mental model
 
-A **job** turns one SRT document into one WAV file:
+A **job** turns one SRT document into one audio file:
 
-1. The SRT is parsed into **cues** (start, end, text).
-2. Cues are grouped into **chunks** sized for a single TTS request
-   (`targetChunkSeconds`, `maxChunkChars`).
-3. Each chunk is sent to Gemini TTS using the next healthy **key** from the
-   key pool.
-4. Generated audio is fitted into the chunk's subtitle span with WSOLA time
-   stretching (pitch preserved), then placed on a single timeline at the
-   chunk's start time.
-5. The timeline is encoded as a 16-bit mono WAV.
+1. **Parse** the SRT into ordered **cues** (`index`, `start`, `end`, `text`).
+2. **Tag emotions** (optional): a Gemini text model reads the cues in batches
+   and assigns one delivery emotion per cue. In `mock` mode a deterministic
+   heuristic does the same locally.
+3. **Chunk** consecutive cues into single TTS requests, bounded by
+   `targetChunkSeconds`, `maxChunkChars` and emotion changes.
+4. **Synthesize** each chunk with the next healthy API **key** and a
+   `[delivery tags]` prefix.
+5. **Fit** the generated audio into the chunk's subtitle span using WSOLA
+   time stretching (pitch preserved); trim only what still does not fit.
+6. **Assemble** all chunks on one timeline, mix overlaps, pad gaps, then encode
+   WAV or MP3.
 
 Jobs are asynchronous. `POST /api/jobs` returns immediately; poll
-`GET /api/jobs/{id}` until `status` is terminal.
+`GET /api/jobs/{id}` until `status` is terminal (`succeeded`, `failed`,
+`cancelled`).
 
-## 2. Fast path (copy-paste)
+A **key** is a Gemini API key with independent health. A **chunk** is one TTS
+request. A **style** is the comma-joined delivery directive for a chunk.
+
+---
+
+## 2. Fast path
 
 ```bash
 BASE=http://127.0.0.1:8899
 
-# 0. Is the service healthy and does it have keys?
+# 0. Health, keys and provider
 curl -s $BASE/api/health | jq
 
-# 1. Add a key (repeat for as many accounts as you have)
+# 1. Add one or more keys
 curl -s -X POST $BASE/api/keys -H 'content-type: application/json' \
   -d '{"key":"AIza...","label":"account 1"}' | jq
 
-# 2. (optional) tune this run
+# 2. Tune this run (optional)
 curl -s -X PATCH $BASE/api/settings -H 'content-type: application/json' \
-  -d '{"targetChunkSeconds":240,"voice":"Kore"}' | jq
+  -d '{"targetChunkSeconds":240,"voice":"Kore","tonePreset":"storyteller"}' | jq
 
-# 3. Submit an SRT file and remember the job id
+# 3. Submit an SRT and capture the job id
 JOB=$(jq -Rs '{srt: ., name: "my video"}' subtitles.srt \
   | curl -s -X POST $BASE/api/jobs -H 'content-type: application/json' \
       --data-binary @- | jq -r '.job.id')
@@ -57,39 +70,56 @@ while :; do
   sleep 2
 done
 
-# 5. Inspect errors/logs, then download
+# 5. Inspect and download
 curl -s $BASE/api/jobs/$JOB/errors | jq
 curl -s $BASE/api/jobs/$JOB/logs | jq '.logs[-5:]'
 curl -s -o out.wav $BASE/api/jobs/$JOB/audio
 ```
 
-## 3. Conventions
+---
 
-- Success bodies contain `"ok": true`; failures contain
-  `{"ok": false, "requestId": "...", "error": {"code", "message", "details"}}`.
-- `requestId` is also returned in the `x-request-id` header. Include it when
-  reporting a bug.
-- HTTP status comes from the error code: `400` validation/SRT/keys,
-  `404` unknown route/job/key, `409` job state conflicts, `429` quota,
-  `502` Gemini failure, `503` provider unreachable, `504` timeout.
-- Unknown settings are rejected with `error.details.allowed`.
-- Do not retry a `POST` blindly after a network error: check
+## 3. Conventions and error model
+
+Success bodies contain `"ok": true`. Failures return:
+
+```json
+{
+  "ok": false,
+  "requestId": "0f5c...",
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Setting \"targetChunkSeconds\" is out of range.",
+    "details": { "setting": "targetChunkSeconds", "min": 10, "max": 480, "received": 1 }
+  }
+}
+```
+
+- `requestId` is also in the `x-request-id` header. Include it in bug reports.
+- HTTP status is derived from the code (see §10).
+- `error.details` is free-form but always includes the offending field,
+  allowed values, or the provider's message when known.
+- Do not blindly retry a non-idempotent `POST` after a network error. Check
   `GET /api/jobs` first to see whether the job was created.
+- Requests with bodies are limited to **20 MiB**.
+- Unknown fields are ignored; unknown *settings* are rejected.
+
+---
 
 ## 4. Endpoint reference
 
-### Discovery
+### 4.1 Discovery and static console
 
-| Method | Path | Result |
+| Method | Path | Response |
 |---|---|---|
-| GET | `/` | Persian web console (HTML, for humans) |
-| GET | `/api` | Endpoint list, conventions, version |
-| GET | `/openapi.json` | OpenAPI 3.1 document |
+| GET | `/` | Persian web console (HTML) |
+| GET | `/assets/app.js`, `/assets/style.css`, `/assets/fonts/Vazirmatn.woff2` | Console assets |
+| GET | `/api` | Endpoint index, conventions, version |
+| GET | `/openapi.json` | `{ok, document}` with an OpenAPI 3.1 document |
 | GET | `/api/health` | Uptime, queue, key counts, active provider |
-| GET | `/api/providers` | Providers plus `models` (4), `voices` (30), `languages` (17), `tones` (7), `emotions` (26) and `textModels` |
-| GET | `/api/models?refresh=1` | Live Gemini TTS/text model list (cached 1 hour, static fallback with `warning`) |
+| GET | `/api/providers` | Provider list and all static catalogs |
+| GET | `/api/models?refresh=1` | Live Gemini TTS/text model discovery |
 
-`GET /api/health` example:
+`GET /api/health`:
 
 ```json
 {
@@ -98,12 +128,43 @@ curl -s -o out.wav $BASE/api/jobs/$JOB/audio
   "version": "0.1.0",
   "uptimeSeconds": 42,
   "jobs": { "total": 3, "running": 1, "queued": 0 },
-  "keys": { "total": 2, "available": 2, "cooling": 0, "exhausted": 0 },
+  "keys": { "total": 2, "available": 2, "cooling": 0, "exhausted": 0, "source": "store" },
   "provider": "gemini"
 }
 ```
 
-### Settings
+`GET /api/providers` returns:
+
+- `providers`: `gemini` (remote, needs a key) and `mock` (local tone generator)
+- `active`: `gemini` or `mock` according to the `mock` setting
+- `models`: 4 TTS models (`gemini-3.8-flash-tts`,
+  `gemini-3.8-flash-lite-tts`, `gemini-3.1-flash-tts-preview`,
+  `gemini-2.5-flash-preview-tts`)
+- `voices`: 30 prebuilt voices with `gender` (`f`/`m`) and Persian `mood`
+- `languages`: 17 entries (`auto`, `fa`, `en`, …) with `speak` names
+- `tones`: 7 reading-tone entries (`none` plus six presets)
+- `emotions`: 26 tagger emotions with Persian labels
+- `textModels`: default text models for emotion tagging
+
+`GET /api/models` discovers the real model list with the configured keys,
+caches it for one hour and falls back to the static catalog:
+
+```json
+{
+  "ok": true,
+  "models": [{ "id": "gemini-3.8-flash-tts", "label": "Gemini 3.8 Flash TTS", "hint": "..." }],
+  "textModels": ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+  "source": "gemini",
+  "fetchedAt": "2026-12-17T18:00:00.000Z",
+  "cached": false,
+  "warning": null
+}
+```
+
+When discovery fails, `source` is `static` and `warning` explains why; this is
+still HTTP 200 because the static catalog is a usable answer.
+
+### 4.2 Settings
 
 ```bash
 curl -s $BASE/api/settings | jq '.settings'
@@ -112,30 +173,34 @@ curl -s -X PATCH $BASE/api/settings -H 'content-type: application/json' \
 curl -s -X DELETE $BASE/api/settings | jq '.settings'   # reset to defaults
 ```
 
-`PATCH` accepts any subset. Values are validated by type and range; the whole
-patch is rejected if one field is invalid.
+- `PATCH` accepts any subset and validates the whole patch before writing.
+- `GET` returns `{settings, defaults}`.
+- `DELETE` resets everything and returns the defaults.
 
-### API keys
+### 4.3 API keys
 
 ```bash
 # add (201)
 curl -s -X POST $BASE/api/keys -H 'content-type: application/json' \
   -d '{"key":"AIza...","label":"main"}' | jq
 
-# list (masked only)
+# list (always masked)
 curl -s $BASE/api/keys | jq '.keys[] | {id,label,masked,status:.state.status}'
 
-# reset a cooled-down/exhausted key
+# reset cooldown/exhaustion for one key
 curl -s -X POST $BASE/api/keys/key_1a2b/reset | jq
 
 # remove
 curl -s -X DELETE $BASE/api/keys/key_1a2b | jq
 ```
 
-Keys can also come from `GEMINI_API_KEY` in the server environment when the
-store is empty.
+- Duplicate values are rejected with `VALIDATION_ERROR`.
+- The full key never appears in any response or log.
+- If no key is stored and the server has `GEMINI_API_KEY`, that environment
+  key is used as a single in-memory entry (`source: "GEMINI_API_KEY"` in
+  health). It is never persisted.
 
-### Jobs
+### 4.4 Jobs
 
 Create (`201`):
 
@@ -153,8 +218,10 @@ jq -Rs '{srt: ., name: "episode 1", settings: {targetChunkSeconds: 240}}' subs.s
     "name": "episode 1",
     "status": "queued",
     "provider": "gemini",
+    "createdAt": "2026-12-17T18:00:00.000Z",
     "progress": { "stage": "queued", "chunksTotal": 2, "chunksDone": 0, "percent": 0 },
-    "input": { "cueCount": 105, "durationSeconds": 266.973, "chunkCount": 2 },
+    "input": { "cueCount": 105, "durationSeconds": 266.973, "chunkCount": 2, "srtChars": 5123 },
+    "result": null,
     "errorCount": 0,
     "lastError": null
   },
@@ -168,75 +235,119 @@ jq -Rs '{srt: ., name: "episode 1", settings: {targetChunkSeconds: 240}}' subs.s
 }
 ```
 
-`settings` inside the create body overrides global settings for this job only.
+Create body:
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `srt` | string | yes | SubRip document |
+| `name` | string | no | Display name (≤120 chars) |
+| `settings` | object | no | Per-job settings overrides |
+| `emotionOverrides` | object | no | `{cueIndex: emotion}` manual delivery map |
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/jobs?status=&limit=&offset=` | Newest first, `limit` ≤ 200 |
-| GET | `/api/jobs/{id}` | Summary + settings + chunks + errors + last 100 logs |
+| GET | `/api/jobs?status=&limit=&offset=` | Newest first; `limit` 1–200 (default 50) |
+| GET | `/api/jobs/{id}` | Detail: settings, chunks, emotions, overrides, errors, last 100 logs |
 | DELETE | `/api/jobs/{id}` | Finished jobs only; removes files |
-| GET | `/api/jobs/{id}/errors` | Structured per-job errors |
-| GET | `/api/jobs/{id}/logs?limit=&offset=` | Paged from newest backwards |
-| GET | `/api/jobs/{id}/audio` | `audio/wav` download; `409 JOB_NOT_READY` if unfinished or `keepJobAudio=false` |
-| POST | `/api/jobs/{id}/cancel` | Queued or running jobs |
+| GET | `/api/jobs/{id}/errors` | `{jobId,status,total,errors}` |
+| GET | `/api/jobs/{id}/logs?limit=&offset=` | Newest page first; `limit` 1–1000 (default 200) |
+| GET | `/api/jobs/{id}/audio` | `audio/wav` or `audio/mpeg`; 409 until ready |
+| POST | `/api/jobs/{id}/cancel` | Queued or running jobs; 409 when finished |
 
-### SRT utilities (no job, no API cost)
+`GET /api/jobs/{id}` detail adds:
+
+- `settings`: the effective snapshot (`model`, `voice`, `language`,
+  `tonePreset`, `autoEmotion`, `outputFormat`, `mock`, `targetChunkSeconds`,
+  `maxChunkChars`, `maxTimeStretch`, `sampleRate`)
+- `chunks`: per-chunk `{index, start, end, durationSeconds, estimatedSeconds,
+  cueCount, textChars, style, textPreview}`
+- `emotions`: `[{index, emotion, note}]` when tagging ran
+- `emotionOverrides`: the manual map
+- `result.chunks`: per-chunk `{start, end, targetSeconds, generatedSeconds,
+  stretchRatio, placedSeconds, trimmedSeconds, provider, keyId, style}`
+
+### 4.5 SRT utilities (no job, no TTS cost)
 
 ```bash
+# Parse
 curl -s -X POST $BASE/api/srt/parse -H 'content-type: application/json' \
   -d "{\"srt\": $(jq -Rs . subs.srt)}" | jq '{cueCount,durationSeconds}'
 
+# Preview chunking and styles
 curl -s -X POST $BASE/api/srt/chunk -H 'content-type: application/json' \
   -d "{\"srt\": $(jq -Rs . subs.srt), \"settings\": {\"targetChunkSeconds\": 60}}" | jq
 ```
 
-Use `/api/srt/chunk` before a real run to predict request count and quota use.
+`/api/srt/parse` → `{ok, cueCount, durationSeconds, cues}`.
+`/api/srt/chunk` → `{ok, cueCount, chunkCount, chunks}` (summaries only).
 
-Preview AI emotion tags (uses one text-model request per batch; in mock mode it is a local heuristic):
+### 4.6 Style analysis
 
 ```bash
 curl -s -X POST $BASE/api/style/analyze -H 'content-type: application/json' \
   -d "{\"srt\": $(jq -Rs . subs.srt)}" | jq '.emotions[:5]'
 ```
 
-The request accepts `srt` or `text` (one cue per line) and an optional `settings` override object. The response keeps cue order and adds `emotion`, `note` and `textPreview`.
+Accepts `srt` or `text` (one cue per line) and an optional `settings` override.
+Returns `{ok, model, batchCount, emotions:[{index,start,end,textPreview,emotion,note}]}`.
+
+- Uses the Gemini text model in `emotionModel` (batched by `emotionBatchSize`).
+- In `mock` mode it returns the deterministic heuristic (`model: "heuristic"`)
+  without any API call.
+- This endpoint always tags; `autoEmotion` only affects jobs.
+
+### 4.7 Voice preview
+
+```bash
+curl -s -X POST $BASE/api/voice/preview -H 'content-type: application/json' \
+  -d '{"text":"سلام! این یک نمونه است.","settings":{"voice":"Kore"}}' \
+  -o preview.wav
+```
+
+Returns inline `audio/wav`. `text` defaults to a short Persian sample and is
+capped at 300 characters. This consumes TTS quota like a normal request; in
+`mock` mode it returns the synthetic tone.
+
+---
 
 ## 5. Settings reference
 
-| Name | Type | Default | Range | Effect |
+All settings are mutable at runtime through `PATCH /api/settings`.
+
+| Name | Type | Default | Range / values | Effect |
 |---|---|---|---|---|
-| `model` | string | `gemini-3.8-flash-tts` | non-empty | TTS model; known ids come from `GET /api/providers` |
-| `voice` | string | `Kore` | non-empty | Prebuilt voice name; 30 known voices come from `GET /api/providers` |
-| `tonePreset` | enum | `none` | none/news/storyteller/teacher/friendly/advertisement/meditation | Reading tone; see `tones` in `GET /api/providers` |
+| `model` | string | `gemini-3.8-flash-tts` | non-empty | TTS model |
+| `voice` | string | `Kore` | non-empty | Prebuilt voice (30 in the catalog) |
+| `language` | enum | `auto` | auto/fa/en/ar/tr/de/fr/es/ru/it/hi/ur/az/zh/ja/ko/ps | Explicit language tag |
+| `tonePreset` | enum | `none` | none/news/storyteller/teacher/friendly/advertisement/meditation | Reading tone |
 | `tonePrompt` | string | `""` | ≤ 2000 | Custom tone; overrides the preset |
-| `stylePrompt` | string | `""` | ≤ 2000 | Low-level extra style instruction |
-| `autoEmotion` | boolean | `false` | — | Let a text model assign an emotion per cue |
-| `emotionModel` | string | `gemini-3.5-flash-lite` | non-empty | Text model used for tagging |
+| `stylePrompt` | string | `""` | ≤ 2000 | Extra low-level delivery tags |
+| `autoEmotion` | boolean | `false` | — | Tag every cue with an emotion |
+| `emotionModel` | string | `gemini-3.5-flash-lite` | non-empty | Text model for tagging |
 | `emotionBatchSize` | integer | `120` | 20–400 | Cues per tagging request |
-| `emotionIntensity` | integer | `3` | 1–5 | How often the tagger changes emotion |
-| `language` | enum | `auto` | auto/fa/en/ar/tr/de/fr/es/ru/it/hi/ur/az/zh/ja/ko/ps | Explicit spoken language |
-| `outputFormat` | enum | `wav` | wav/mp3 | Final audio container |
-| `mp3Bitrate` | integer | `64` | 32–160 | MP3 bitrate (kbps) |
+| `emotionIntensity` | integer | `3` | 1–5 | Tagger expressiveness |
 | `minStyleChunkSeconds` | number | `5` | 0–60 | Shortest style-driven chunk |
-| `apiBase` | URL | Gemini v1beta | http(s) | REST base (proxy/test) |
-| `targetChunkSeconds` | number | `240` | 10–480 | Soft chunk length; lower = tighter sync, more requests |
+| `apiBase` | URL | Gemini v1beta | http(s) | REST base for proxies/tests |
+| `targetChunkSeconds` | number | `240` | 10–480 | Soft chunk length |
 | `maxChunkChars` | integer | `6000` | 200–8000 | Hard text cap per request |
-| `charsPerSecond` | number | `13` | 4–40 | Reading-rate estimate for chunking |
+| `charsPerSecond` | number | `13` | 4–40 | Reading-rate estimate |
 | `sampleRate` | integer | `24000` | 8000–48000 | Output/timeline rate |
 | `maxTimeStretch` | number | `0.25` | 0–0.5 | Max speed change (pitch preserved) |
-| `requestTimeoutSeconds` | number | `300` | 10–900 | Per Gemini request |
+| `requestTimeoutSeconds` | number | `300` | 10–900 | Per-request timeout |
 | `retryPerKey` | integer | `1` | 0–5 | Attempts per key before rotating |
 | `keyCooldownSeconds` | number | `60` | 0–3600 | Cooldown after a quota error |
 | `maxKeyFailures` | integer | `3` | 1–100 | Failures before a key is exhausted |
 | `concurrency` | integer | `1` | 1–4 | Jobs processed in parallel |
-| `mock` | boolean | `false` | — | Local tone provider, no Gemini calls |
-| `keepJobAudio` | boolean | `true` | — | Keep WAV files on disk |
-| `logLimit` | integer | `2000` | 100–100000 | Retained log rows per job |
+| `mock` | boolean | `false` | — | Local tone provider, no API calls |
+| `keepJobAudio` | boolean | `true` | — | Keep output files on disk |
+| `outputFormat` | enum | `wav` | wav/mp3 | Final container |
+| `mp3Bitrate` | integer | `64` | 32–160 | MP3 bitrate (kbps) |
+| `logLimit` | integer | `2000` | 100–100000 | Log rows retained per job |
 
 ### Choosing `targetChunkSeconds`
 
-Gemini bills per request and per audio token, not per subtitle line. Grouping
-cues into one request is what makes a day of quota useful:
+Gemini bills per request and audio token, not per subtitle line. Grouping
+matters:
 
 | Target | Requests for a 10-min video | Sync quality |
 |---|---|---|
@@ -244,38 +355,13 @@ cues into one request is what makes a day of quota useful:
 | 120 s | ~5 | Good |
 | 240 s | ~3 | Boundary-accurate; some drift inside a chunk |
 
-A 4-minute chunk was verified live with Gemini 3.8 TTS and produced a single
-240 s audio response.
+With `autoEmotion`, each emotion change also starts a new chunk, so request
+count grows. Raise `minStyleChunkSeconds` or lower `emotionIntensity` to
+reduce it.
 
-## 6. Error catalog and recovery
+---
 
-| Code | HTTP | Meaning | Recovery |
-|---|---|---|---|
-| `VALIDATION_ERROR` | 400 | Bad field, unknown setting, bad range, oversized body | Read `details`; fix the request |
-| `INVALID_JSON` | 400 | Body is not a JSON object | Send valid JSON |
-| `SRT_PARSE_ERROR` | 400 | Bad timestamp, empty cue, empty document | Check `details.block`/`details.line` |
-| `NO_API_KEYS` | 400 | No key configured and not mock | Add a key or set `mock=true` |
-| `NOT_FOUND` | 404 | Unknown route, job or key | Check the id/path |
-| `JOB_NOT_READY` | 409 | Audio requested before completion | Poll `progress`, retry |
-| `JOB_NOT_RUNNING` | 409 | Cancel on a finished job | Nothing to cancel |
-| `JOB_CANCELLED` | 409 | The job was cancelled | Expected |
-| `QUOTA_EXHAUSTED` | 429 | Every key cooling/exhausted | Wait `retryAfterSeconds`, add keys, or reset keys |
-| `GEMINI_HTTP_ERROR` | 502 | Gemini rejected the request (model/voice/format) | Read `details.status`/`details.message` |
-| `EMOTION_TAGGER_ERROR` | 502 | The tagger output was not valid JSON | Retry, switch `emotionModel`, or disable `autoEmotion` |
-| `PROVIDER_UNAVAILABLE` | 503 | Network/5xx from Gemini | Retry later |
-| `REQUEST_TIMEOUT` | 504 | No answer within the timeout | Raise `requestTimeoutSeconds` or retry |
-| `INTERNAL_ERROR` | 500 | Unexpected server bug | Report with `requestId` |
-
-Per-job error records can also carry:
-
-| Code | Meaning |
-|---|---|
-| `AUDIO_TRIMMED` | A chunk stayed longer than its span even after max stretch; its tail was cut. Lower `targetChunkSeconds` or raise `maxTimeStretch`. |
-| `SERVER_RESTARTED` | The process stopped while the job was running. |
-| `EMOTION_TAGGING_FAILED` | AI emotion tagging failed; the job continued with the base tone only. |
-| `EMOTION_TAGGER_ERROR` | The text model returned unusable JSON for emotion tags. |
-
-## 7. Job lifecycle
+## 6. Job lifecycle and pipeline
 
 ```
 queued → running → succeeded
@@ -286,43 +372,94 @@ queued → running → succeeded
 ```
 
 Progress stages: `queued`, `preparing`, `tagging`, `synthesizing`,
-`assembling`, `done`, `failed`, `cancelled`. Poll every 1–3 seconds; `progress.percent` is 0–100 and
-`progress.chunksDone/chunksTotal` is the reliable measure.
+`assembling`, `done`, `failed`, `cancelled`.
 
-Cancellation is cooperative: `POST /cancel` aborts the in-flight Gemini request
-and the job ends as `cancelled`.
+Poll every 1–3 seconds. `progress.percent` is 0–100;
+`progress.chunksDone/chunksTotal` is the reliable measure while running.
 
-## 8. Key rotation semantics
+Cancellation is cooperative: `POST /cancel` aborts the in-flight Gemini
+request and the job ends as `cancelled`. A finished job returns
+`JOB_NOT_RUNNING` (409).
 
-- Keys are used round-robin while healthy.
-- `429` (or a quota-flavored `403`): the key cools down for
-  `max(retry-after, keyCooldownSeconds)` and the same chunk is retried on the
-  next key. The job does not fail.
-- `401`/invalid-key `403`: the key is `exhausted` until `POST /api/keys/{id}/reset`.
-- After `maxKeyFailures` failures any key becomes `exhausted`.
-- If no key is usable the chunk fails with `QUOTA_EXHAUSTED` and
-  `details.retryAfterSeconds` / `details.keys`.
-- Health counts are at `GET /api/health`; full masked state at `GET /api/keys`.
+### Per-chunk fitting
 
-## 9. Timing and audio assembly
+For a chunk with subtitle span `[start, end]` and `target = end - start`:
 
-For each chunk with subtitle span `[start, end]`:
-
-- `target = end - start`.
-- If generated audio is longer than `target`, WSOLA compresses it by
-  `target / generated` (clamped to `1 - maxTimeStretch`); pitch is preserved.
-- Anything still longer than `target` is trimmed and recorded as
-  `AUDIO_TRIMMED`.
-- If it is shorter, it is placed at `start` and the gap stays silent.
-- Overlapping chunks are mixed on a float timeline (no integer overflow).
-- Output covers the last subtitle end, so trailing video is silent.
-- Output is 16-bit mono WAV at `sampleRate`.
+- Generated audio **longer** than `target`: WSOLA compresses it by
+  `target / generated`, clamped to `1 - maxTimeStretch`. Pitch is preserved.
+- Still longer after the clamp: the tail is trimmed and an `AUDIO_TRIMMED`
+  job error is recorded (the job can still succeed).
+- **Shorter**: placed at `start`; the gap stays silent.
+- Overlaps are mixed on a float timeline (no integer overflow).
+- The output covers the last subtitle end, so trailing video stays silent.
+- Final encode: 16-bit mono WAV, or MP3 at `mp3Bitrate`.
 
 Alignment is exact at chunk boundaries. Inside a chunk, individual lines may
-drift by a second or two depending on speech rate; use a smaller
-`targetChunkSeconds` if per-line accuracy matters.
+drift by 1–2 seconds depending on speech rate. Use a smaller
+`targetChunkSeconds` for per-line accuracy.
 
-## 10. CLI
+---
+
+## 7. Key rotation and quota
+
+Keys are used round-robin while healthy.
+
+| Event | Effect |
+|---|---|
+| Success | Key stays `available`; failures reset; `lastUsedAt` updated |
+| `429`, or `400/403` with quota wording | Key becomes `cooling` for `max(retry-after, keyCooldownSeconds)`; the same chunk retries on the next key |
+| `401`, or auth-flavored `403`/`400` | Key becomes `exhausted` until reset |
+| `maxKeyFailures` failures | Key becomes `exhausted` |
+| No usable key | Chunk fails with `QUOTA_EXHAUSTED` including `retryAfterSeconds` and per-key state |
+
+The job does not fail while another key can serve the request. Inspect state
+with `GET /api/keys` or `GET /api/health`.
+
+Recovery from `QUOTA_EXHAUSTED`:
+
+1. Wait `error.details.retryAfterSeconds`.
+2. Add another key: `POST /api/keys`.
+3. Reset a cooled/exhausted key: `POST /api/keys/{id}/reset`.
+4. For a dry run only: `{"mock": true}`.
+
+---
+
+## 8. Tone and emotion
+
+### Delivery directives
+
+Per chunk, the style is composed from:
+
+1. `tonePrompt` if non-empty, else the `tonePreset` tag
+2. `stylePrompt`
+3. the language name (`language` ≠ `auto`)
+4. the cue emotion (if not `neutral`)
+
+They are joined with commas and sent as a leading bracketed directive:
+`[storyteller tone, Persian (Farsi), curious] <transcript>`.
+
+**Important:** Gemini TTS treats `[...]` as a delivery note. Plain-text
+instructions placed before the transcript are read aloud (verified live: an
+11.5 s response for a 1.2 s sentence). Keep custom tone text short and inside
+the bracket.
+
+### Tagger
+
+- AI mode: one text-model request per `emotionBatchSize` cues, asking for
+  strict JSON with one emotion per cue index. `emotionIntensity` controls how
+  often the emotion changes (1 = sparse, 5 = very expressive).
+- `mock` mode: deterministic heuristic from punctuation and wording.
+- Unknown/missing emotions become `neutral`; the batch still succeeds.
+- If tagging fails, the job continues with the base tone and records
+  `EMOTION_TAGGING_FAILED`. It does not fail the job.
+- `emotionOverrides` are applied after tagging and win over AI choices.
+
+Applying emotions changes chunk boundaries: a new chunk starts where the
+emotion changes (once the current chunk reaches `minStyleChunkSeconds`).
+
+---
+
+## 9. CLI
 
 The CLI is an HTTP client for a running server.
 
@@ -348,56 +485,122 @@ awa srt parse --file subs.srt
 awa srt chunk --file subs.srt --setting targetChunkSeconds=60
 ```
 
-`AWA_URL` overrides the server address. Every command prints JSON.
+- `AWA_URL` or `--url` selects the server.
+- Every command prints JSON; non-2xx responses exit non-zero.
+- `jobs create --wait` polls until the job is terminal.
 
-## 11. Mock mode for tests
+---
 
-```bash
-curl -s -X PATCH $BASE/api/settings -H 'content-type: application/json' -d '{"mock":true}'
-```
+## 10. Error catalog
 
-The mock provider returns a deterministic speech-like tone whose duration
-matches the character estimate, so the full pipeline (chunking, stretching,
-assembly, WAV) runs without keys or network. Turn it off before real use.
+### HTTP-level codes
 
-## 12. Troubleshooting
+| Code | HTTP | Meaning | Recovery |
+|---|---|---|---|
+| `VALIDATION_ERROR` | 400 | Bad field, unknown setting, bad range, oversized body, key conflict | Read `details`; fix the request |
+| `INVALID_JSON` | 400 | Body is not a JSON object | Send valid JSON |
+| `SRT_PARSE_ERROR` | 400 | Bad timestamp, empty cue/document | Check `details.block` / `details.line` |
+| `NO_API_KEYS` | 400 | No key configured and not mock | Add a key or set `mock=true` |
+| `NOT_FOUND` | 404 | Unknown route, job, key or missing audio file | Check the id/path |
+| `JOB_NOT_READY` | 409 | Audio requested before completion or with `keepJobAudio=false` | Poll progress; rerun with audio kept |
+| `JOB_NOT_RUNNING` | 409 | Cancel on a finished job | Nothing to cancel |
+| `JOB_CANCELLED` | 409 | The job was cancelled | Expected |
+| `QUOTA_EXHAUSTED` | 429 | Every key cooling/exhausted | Wait, add keys, reset keys |
+| `GEMINI_HTTP_ERROR` | 502 | Gemini rejected the request (model/voice/format) | Read `details.status` / `details.message` |
+| `EMOTION_TAGGER_ERROR` | 502 | Tagger output was not usable JSON | Retry, change `emotionModel`, disable `autoEmotion` |
+| `PROVIDER_UNAVAILABLE` | 503 | Network/5xx/high demand from Gemini | Retry later |
+| `REQUEST_TIMEOUT` | 504 | No answer within `requestTimeoutSeconds` | Raise the timeout or retry |
+| `INTERNAL_ERROR` | 500 | Unexpected server bug | Report with `requestId` |
+
+### Job-level error records
+
+These appear in `GET /api/jobs/{id}/errors` and may coexist with
+`status: succeeded`:
+
+| Code | Meaning | Action |
+|---|---|---|
+| `AUDIO_TRIMMED` | A chunk stayed longer than its span after max stretch; the tail was cut | Lower `targetChunkSeconds`, raise `maxTimeStretch`, or shorten text |
+| `EMOTION_TAGGING_FAILED` | Tagging failed; base tone used | Check keys/`emotionModel`; rerun |
+| `EMOTION_TAGGER_ERROR` | The text model returned unusable JSON | Retry or change model |
+| `SERVER_RESTARTED` | The process stopped while the job was running | Resubmit |
+| Provider codes | `QUOTA_EXHAUSTED`, `GEMINI_HTTP_ERROR`, `PROVIDER_UNAVAILABLE`, `REQUEST_TIMEOUT`, … | Same recovery as above |
+
+---
+
+## 11. Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Job failed with `NO_API_KEYS` | No key and not mock | Add a key or enable mock |
-| `QUOTA_EXHAUSTED` on every chunk | All keys cooling | Wait, add keys, or reset keys |
-| `GEMINI_HTTP_ERROR` 400 | Wrong model/voice for the key | Check `details.message`; use `gemini-3.8-flash-tts` |
-| Audio is garbled/noisy | Unsupported audio MIME from provider | Supported: `audio/wav`, `audio/L16`, `audio/pcm` |
-| Output shorter than expected | Last subtitle ends early | Expected: output covers subtitle end |
-| Audio endpoint `409` after success | `keepJobAudio=false` | Enable it and rerun |
-| `AUDIO_TRIMMED` errors | Chunks too dense for their span | Lower `targetChunkSeconds`, raise `maxTimeStretch` |
-| `EMOTION_TAGGING_FAILED` | Text model unavailable or bad JSON | Check `emotionModel`, keys, or set `autoEmotion=false` |
-| Emotion chunks feel too short | Every style change starts a request | Raise `minStyleChunkSeconds` or lower emotion variety in the tagger prompt |
+| Connection refused on `:8899` | Server not running | `awa serve --port 8899 --data-dir data` |
+| Browser cannot open the console | Server bound to loopback only | Use `--host 0.0.0.0` on trusted networks, then the device IP |
+| `404` on `/` | Old build without `public/` | Update the checkout |
+| Job fails with `NO_API_KEYS` | No key and not mock | Add a key or enable mock |
+| `QUOTA_EXHAUSTED` on every chunk | All keys cooling/exhausted | Wait, add keys, reset keys |
+| `GEMINI_HTTP_ERROR` 400 | Wrong model/voice, or a directive the model rejects | Read `details.message`; refresh models |
+| `GEMINI_HTTP_ERROR` 404 | Model retired for this key | `GET /api/models?refresh=1` and pick a listed model |
+| `PROVIDER_UNAVAILABLE` | Gemini outage/high demand | Retry later |
+| `REQUEST_TIMEOUT` | Long chunk or slow network | Raise `requestTimeoutSeconds` or lower `targetChunkSeconds` |
+| Audio sounds garbled/noisy | Unsupported audio MIME from provider | Supported: `audio/wav`, `audio/L16`, `audio/pcm`; report the MIME |
+| `AUDIO_TRIMMED` errors | Dense text in a short span | Lower `targetChunkSeconds`, raise `maxTimeStretch` |
+| Tone seems read aloud | Custom instruction is too long or outside brackets | Keep it short; the provider wraps it as `[...]` |
+| Emotion chunks too short | Every style change starts a request | Raise `minStyleChunkSeconds` or lower `emotionIntensity` |
+| `EMOTION_TAGGING_FAILED` | Text model unavailable or bad JSON | Check `emotionModel` and keys; disable `autoEmotion` |
+| `emotionOverrides` rejected | Cue index missing or emotion unknown | `details` lists the cue count and allowed emotions |
 | Job stuck in `running` after restart | Process died | It is marked `failed` with `SERVER_RESTARTED` on next boot |
-| `404` on `/` | Old build without the UI | Update to a version that ships `public/` |
+| Audio endpoint 409 after success | `keepJobAudio=false` | Enable it and rerun |
+| Output shorter than the video | The last subtitle ends early | Expected: output covers the last cue |
+| Duplicate key rejected | Same key added twice | Use the existing entry or reset it |
+| MP3 output unavailable | `@breezystack/lamejs` not installed | `npm install` in the project |
+
+---
+
+## 12. Quota planning
+
+Rough cost of one job (requests, not tokens):
+
+```
+ttsRequests ≈ ceil(totalSpeechSeconds / targetChunkSeconds)
+            + number of emotion changes (when autoEmotion)
+tagRequests ≈ ceil(cueCount / emotionBatchSize)   (when autoEmotion)
+```
+
+Example: a 10-minute video (600 s), 240 s chunks, no emotions → ~3 TTS
+requests. With emotions changing every ~20 s and `minStyleChunkSeconds: 0` →
+up to 30 TTS requests. Prefer 120–240 s chunks with moderate emotion changes.
+
+`GET /api/health` reports key counts; `POST /api/style/analyze` and
+`POST /api/srt/chunk` let you estimate before spending TTS quota.
+
+---
 
 ## 13. Security and data handling
 
-- The server binds `127.0.0.1` by default; do not expose it publicly without
-  putting authentication in front.
-- API keys are stored as plain text in `data/keys.json` with mode `0600`
+- The server binds `127.0.0.1` by default. Do not expose it publicly without
+  authentication in front; the API can spend your Gemini quota.
+- CORS is open (`*`) for local tooling. Bind carefully.
+- API keys are stored as **plain text** in `data/keys.json` with mode `0600`
   (not encrypted). Protect the data directory.
-- Job records and WAVs live under `data/jobs/<id>/`; delete jobs you no longer
-  need (`DELETE /api/jobs/{id}`).
-- SRT text is sent to Gemini for synthesis. Do not submit subtitles containing
-  secrets you would not send to the model provider.
-- Response bodies never include full keys; logs show masks only.
+- `GEMINI_API_KEY` from the environment is used in memory only.
+- Job records, input SRT and audio live under `data/jobs/<id>/`. Delete jobs
+  you no longer need.
+- SRT text is sent to Gemini for synthesis and tagging. Do not submit secrets
+  you would not send to the model provider.
+- Responses never include full keys; logs show masks only.
 
-## 14. Minimal Node client
+---
+
+## 14. Recipes
+
+### Poll a job with backoff (Node)
 
 ```js
 const BASE = 'http://127.0.0.1:8899'
-const srt = await (await import('node:fs/promises')).readFile('subs.srt', 'utf8')
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const created = await fetch(`${BASE}/api/jobs`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ srt, name: 'node client' }),
-}).then((r) => r.json())
+  body: JSON.stringify({ srt: await (await import('node:fs/promises')).readFile('subs.srt', 'utf8') }),
+}).then((response) => response.json())
 const id = created.job.id
 for (;;) {
   const { job } = await fetch(`${BASE}/api/jobs/${id}`).then((r) => r.json())
@@ -408,8 +611,71 @@ for (;;) {
     }
     break
   }
-  await new Promise((resolve) => setTimeout(resolve, 1500))
+  await sleep(1500)
 }
-const wav = Buffer.from(await fetch(`${BASE}/api/jobs/${id}/audio`).then((r) => r.arrayBuffer()))
-await (await import('node:fs/promises')).writeFile('out.wav', wav)
+const audio = Buffer.from(await fetch(`${BASE}/api/jobs/${id}/audio`).then((r) => r.arrayBuffer()))
+await (await import('node:fs/promises')).writeFile('out.wav', audio)
+```
+
+### Preview emotions, then override one cue
+
+```bash
+# Tag
+curl -s -X POST $BASE/api/style/analyze -H 'content-type: application/json' \
+  -d "{\"srt\": $(jq -Rs . subs.srt)}" | jq '.emotions[2]'
+
+# Create with a manual override for cue 3
+jq -Rs '{srt: ., emotionOverrides: {"3": "excited"}}' subs.srt \
+  | curl -s -X POST $BASE/api/jobs -H 'content-type: application/json' \
+      --data-binary @- | jq '.job.id'
+```
+
+### Add several keys and check health
+
+```bash
+for KEY in "$K1" "$K2" "$K3"; do
+  curl -s -X POST $BASE/api/keys -H 'content-type: application/json' \
+    -d "{\"key\":\"$KEY\"}" > /dev/null
+done
+curl -s $BASE/api/health | jq '.keys'
+```
+
+---
+
+## 15. Limits and known limitations
+
+- Alignment is exact at chunk boundaries; inside a chunk, per-line drift is
+  possible.
+- One style per chunk: emotion changes split requests, so fine-grained acting
+  costs quota.
+- `generateContent` rejects `speech_metadata.style` (HTTP 400); delivery is
+  therefore expressed with bracketed inline directives.
+- WAV/MP3 only; no other containers.
+- `mock` is a tone generator, not real speech.
+- Voice **cloning/design** (custom `voice_...` ids) is not implemented. The
+  server accepts any voice string, so a cloned voice id can still be passed by
+  an agent that obtained one elsewhere.
+- The console has no authentication; it inherits the server's network
+  exposure.
+- No streaming: a job finishes chunk by chunk, and audio is available only
+  after assembly.
+
+---
+
+## 16. Development and verification
+
+```bash
+node --test test/           # full suite
+node bin/awa.js serve --port 8899 --data-dir data
+```
+
+The suite covers SRT parsing, chunking (including style splits), key rotation
+and error classification, WSOLA pitch preservation, WAV (mono/stereo) and MP3
+encoding, model discovery, style tagging/parsing, manual overrides and the full
+HTTP API against the mock provider.
+
+For a safe end-to-end run without keys:
+
+```bash
+curl -s -X PATCH $BASE/api/settings -H 'content-type: application/json' -d '{"mock":true}'
 ```
