@@ -199,6 +199,7 @@ function renderProject() {
   if (project.media?.audio) meta.push(`صدا: ${formatSize(project.media.audio.bytes)}`)
   if (project.media?.subtitles) meta.push(`زیرنویس: ${formatSize(project.media.subtitles.bytes)}`)
   vSet('#previewMeta', meta.join(' · ') || 'هنوز رسانه‌ای وارد نشده است.')
+  updateRenderEstimate()
   renderAssets()
   renderTimeline(videoState.segments)
 }
@@ -1178,6 +1179,39 @@ function drawSubtitle(ctx, time, width, height) {
   ctx.restore()
 }
 
+/** Sensible H.264 bitrate for a resolution, or the explicit choice. */
+function chosenBitrate(height, fps = 30) {
+  const explicit = Number($v('#renderBitrate').value)
+  if (explicit > 0) return explicit
+  const table = [
+    [480, 1_200_000],
+    [720, 3_000_000],
+    [1080, 5_500_000],
+    [1440, 9_000_000],
+    [Infinity, 14_000_000],
+  ]
+  const [, base] = table.find(([max]) => height <= max)
+  return Math.round(base * Math.min(1.5, Math.max(0.6, fps / 30)))
+}
+
+function updateRenderEstimate() {
+  const node = $v('#renderEstimate')
+  if (!node) return
+  const project = videoState.project
+  const duration = Number(project?.media?.video?.duration ?? 0)
+  const sourceHeight = Number(project?.media?.video?.height ?? 0)
+  const targetHeight = Number($v('#renderQuality').value) || 720
+  if (!duration || !sourceHeight) {
+    node.textContent = ''
+    return
+  }
+  const height = Math.min(sourceHeight, targetHeight)
+  const bitrate = chosenBitrate(height)
+  const videoBytes = (bitrate / 8) * duration
+  const audioBytes = (192_000 / 8) * duration
+  node.textContent = `حجم تقریبی خروجی: ${formatSize(videoBytes + audioBytes)} · ${(bitrate / 1e6).toFixed(1)} Mbps · ${Math.round(height)}p`
+}
+
 async function renderVideo() {
   if (videoState.rendering) return
   const project = videoState.project
@@ -1198,7 +1232,7 @@ async function renderVideo() {
   if (burn && !videoState.cues.length && videoState.srt) videoState.cues = parseSrt(videoState.srt)
   if (burn && !videoState.cues.length) return toast('برای سوزاندن زیرنویس، اول زیرنویس را ذخیره کنید', 'bad')
 
-  const bitrate = Number($v('#renderBitrate').value) || 6_000_000
+  const bitrate = chosenBitrate(height, fps)
   const support = await VideoEncoder.isConfigSupported({
     codec: 'avc1.4d0028',
     width,
@@ -1585,6 +1619,8 @@ function bindVideoTab() {
       showError(error)
     }
   })
+  $v('#renderQuality').addEventListener('change', updateRenderEstimate)
+  $v('#renderBitrate').addEventListener('change', updateRenderEstimate)
   $v('#renderVideo').addEventListener('click', () => renderVideo())
   $v('#cancelRender').addEventListener('click', () => {
     videoState.renderAbort = true

@@ -577,9 +577,10 @@
               <label class="field small">
                 <span>بیت‌ریت</span>
                 <select id="renderBitrate">
+                  <option value="0" selected>خودکار بر اساس کیفیت</option>
                   <option value="1500000">۱.۵ Mbps · کم‌حجم</option>
                   <option value="4000000">۴ Mbps · متوسط</option>
-                  <option value="6000000" selected>۶ Mbps · خوب</option>
+                  <option value="6000000">۶ Mbps · خوب</option>
                   <option value="12000000">۱۲ Mbps · بالا</option>
                   <option value="20000000">۲۰ Mbps · حداکثر</option>
                 </select>
@@ -598,6 +599,7 @@
               <button id="cancelRender" class="btn ghost hidden" type="button">توقف</button>
               <button id="softSubtitles" class="btn ghost" type="button">زیرنویس نرم در MP4</button>
             </div>
+            <p id="renderEstimate" class="muted small"></p>
             <p id="renderFontStatus" class="muted small"></p>
             <div class="progress hidden" id="renderProgress"><div></div></div>
             <p id="renderStatus" class="muted small"></p>
