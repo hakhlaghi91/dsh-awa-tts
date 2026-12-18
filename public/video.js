@@ -513,6 +513,25 @@ function paintWaveform(canvas, startSeconds, durationSeconds) {
   }
 }
 
+/**
+ * Pack segments into as few horizontal lanes as possible: a segment goes into
+ * the first lane whose last segment already ended, otherwise a new lane opens.
+ */
+function packLanes(items) {
+  const lanes = []
+  const sorted = [...items].sort((a, b) => a.start - b.start || a.end - b.end)
+  for (const item of sorted) {
+    const lane = lanes.find((candidate) => candidate.end <= item.start + 1e-6)
+    if (lane) {
+      lane.items.push(item)
+      lane.end = Math.max(lane.end, item.end)
+    } else {
+      lanes.push({ end: item.end, items: [item] })
+    }
+  }
+  return lanes.map((lane) => lane.items)
+}
+
 function renderTimeline(segments) {
   const container = $v('#timelineList')
   const width = timelineWidth()
@@ -524,41 +543,58 @@ function renderTimeline(segments) {
     updatePlayhead()
     return
   }
-  const rows = [...segments].sort(
-    (a, b) => a.start_us - b.start_us || String(a.type).localeCompare(String(b.type)),
+
+  const normalized = segments.map((segment) => ({
+    ...segment,
+    start: segment.start_us / 1e6,
+    end: (segment.start_us + segment.duration_us) / 1e6,
+  }))
+  const order = ['video', 'audio', 'text']
+  const types = [...new Set(normalized.map((segment) => segment.type))].sort(
+    (a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99),
   )
+
+  const rows = []
+  for (const type of types) {
+    const lanes = packLanes(normalized.filter((segment) => segment.type === type))
+    lanes.forEach((lane, laneIndex) => rows.push({ type, laneIndex, laneCount: lanes.length, items: lane }))
+  }
+
   container.innerHTML = rows
-    .map((segment) => {
-      const start = segment.start_us / 1e6
-      const duration = segment.duration_us / 1e6
-      const left = start * videoState.pps
-      const blockWidth = Math.max(14, duration * videoState.pps)
-      const kind = TRACK_COLORS[segment.type] ?? 'video'
-      const selected = segment.id === videoState.selectedSegmentId
+    .map((row) => {
+      const kind = TRACK_COLORS[row.type] ?? 'video'
+      const laneTag = row.laneCount > 1 ? ` · ردیف ${row.laneIndex + 1}` : ''
+      const blocks = row.items
+        .map((segment) => {
+          const left = segment.start * videoState.pps
+          const blockWidth = Math.max(14, (segment.end - segment.start) * videoState.pps)
+          const selected = segment.id === videoState.selectedSegmentId
+          return `<div class="timeline-block ${kind}${selected ? ' selected' : ''}" data-id="${escapeHtml(segment.id)}" style="left:${left}px;width:${blockWidth}px" title="${escapeHtml(String(segment.label ?? ''))}">
+            <span class="trim-handle start" data-trim="start"></span>
+            <span class="block-label">${escapeHtml(String(segment.label ?? '').slice(0, 60))}</span>
+            <canvas class="block-canvas" width="${Math.max(1, Math.round(blockWidth))}" height="34"></canvas>
+            <span class="trim-handle end" data-trim="end"></span>
+          </div>`
+        })
+        .join('')
       return `
-        <div class="timeline-row${selected ? ' selected' : ''}" data-id="${escapeHtml(segment.id)}" data-type="${escapeHtml(segment.type)}" data-start="${start}" data-duration="${duration}">
+        <div class="timeline-row" data-type="${escapeHtml(row.type)}" data-lane="${row.laneIndex}">
           <div class="timeline-row-head ${kind}">
-            <span class="track-chip">${escapeHtml(KIND_LABEL[segment.type] ?? segment.type)}</span>
-            <span class="timeline-time">${formatClock(start)} +${formatClock(duration)}</span>
+            <span class="track-chip">${escapeHtml(KIND_LABEL[row.type] ?? row.type)}${laneTag}</span>
+            <span class="timeline-time">${row.items.length} قطعه</span>
           </div>
-          <div class="timeline-track" style="width:${width}px">
-            <div class="timeline-block ${kind}" data-id="${escapeHtml(segment.id)}" style="left:${left}px;width:${blockWidth}px">
-              <span class="trim-handle start" data-trim="start"></span>
-              <span class="block-label">${escapeHtml(String(segment.label ?? '').slice(0, 60))}</span>
-              <canvas class="block-canvas" width="${Math.max(1, Math.round(blockWidth))}" height="34"></canvas>
-              <span class="trim-handle end" data-trim="end"></span>
-            </div>
-          </div>
+          <div class="timeline-track" style="width:${width}px">${blocks}</div>
         </div>`
     })
     .join('')
 
-  for (const row of rows) {
-    const block = container.querySelector(`.timeline-block[data-id="${row.id}"]`)
-    const canvas = block?.querySelector('canvas')
-    if (!canvas) continue
-    if (row.type === 'audio' && videoState.waveform) {
-      paintWaveform(canvas, row.start_us / 1e6, row.duration_us / 1e6)
+  if (videoState.waveform) {
+    for (const row of rows) {
+      if (row.type !== 'audio') continue
+      for (const segment of row.items) {
+        const block = container.querySelector(`.timeline-block[data-id="${segment.id}"] canvas`)
+        if (block) paintWaveform(block, segment.start, segment.end - segment.start)
+      }
     }
   }
   updatePlayhead()
