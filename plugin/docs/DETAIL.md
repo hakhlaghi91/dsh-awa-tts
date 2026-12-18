@@ -41,17 +41,25 @@ self-contained.
 
 The supervised server also serves the Persian console at `http://127.0.0.1:8899/`.
 Besides the TTS tabs (تولید صوت، زیرنویس، کارها، کلیدها، تنظیمات، راهنما) it has a
-mobile-first **ویرایش ویدیو** tab that drives the video project API:
+mobile-first **ویرایش ویدیو** studio that drives the video project API:
 
-- import a video by upload or from YouTube (quality picker, cookie box for the
-  bot check);
-- store or translate subtitles and generate the Awa dub;
-- build a CapCut draft with capcut-cli and edit its timeline (speed, volume,
-  opacity, trim, shift, transitions, masks, text styles);
-- render an MP4 in the browser with WebCodecs and mux it server-side.
+- preview stage with transport, playhead and a zoomable timeline (ruler,
+  drag to shift, edge handles to trim, audio waveform);
+- media panel: video upload or YouTube import (quality picker plus a cookie box
+  for the bot check);
+- text panel: store/translate/extract subtitles and add captions at the playhead;
+- effects panel: scene effects, colour filters and sound effects from the
+  capcut-cli catalog;
+- audio panel: generate the Awa dub, mix the original audio at any percentage,
+  offset the dub and normalise loudness;
+- export panel: build the CapCut draft, export ASS/OTIO/zip, render a proxy and
+  render the final MP4 in the browser with WebCodecs (burned-in captions,
+  custom font, soft-subtitle mux);
+- history panel: undo/redo over the draft snapshots.
 
-The plugin itself only supervises the server; the editor is part of the Awa
-project.
+Every one of those operations is also a named action for agents
+(`GET /api/video/actions`, `POST /api/video/projects/{id}/action`), so the UI and
+an agent share one contract.
 
 ## Limitations
 

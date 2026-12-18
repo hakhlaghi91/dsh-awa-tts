@@ -92,11 +92,17 @@ The server ships a small RTL Persian console at `/` with no build step:
 - **زیرنویس** — extract SRT from a YouTube URL (youtube-transcript-api or
   yt-dlp), translate it to colloquial/formal Persian with Gemini or the DSH
   model, download both SRTs, or send the result to the TTS form.
-- **ویرایش ویدیو** — mobile-first editor: import a video (upload or YouTube with
-  a quality picker), store/translate subtitles, generate the Awa dub, build a
-  CapCut draft, adjust the timeline (speed, volume, opacity, trim, shift,
-  transitions, masks, text styles) and render an MP4 in the browser with
-  WebCodecs (burned-in Persian captions, optional custom font).
+- **ویرایش ویدیو** (studio) — mobile-first editor with a preview stage,
+  zoomable timeline (ruler, playhead, drag to shift, edge handles to trim),
+  audio waveform, tool sheets and a segment inspector:
+  - import a video (upload or YouTube with a quality picker and cookie box);
+  - store, translate or extract subtitles;
+  - generate the Awa dub and mix it with the original audio at any percentage;
+  - add text, scene effects, colour filters, sound effects, fades and keyframes;
+  - build the CapCut draft and edit it, with undo/redo history;
+  - export ASS subtitles, an OTIO timeline or a zip of the draft, render a
+    low-res proxy, and render the final MP4 in the browser with WebCodecs
+    (burned-in Persian captions, custom font, soft-subtitle mux).
 - **کارها** — live progress, structured errors, logs, detected emotions, audio
   player/download, cancel and delete.
 - **کلیدها** — add/remove/reset Gemini keys with masked display and health.
@@ -148,6 +154,9 @@ desired.)
 | POST/GET | `/api/video/projects/{id}/draft` | Build or reuse the CapCut draft / read its timeline |
 | POST | `/api/video/projects/{id}/draft/command` | Run one whitelisted capcut-cli command |
 | GET | `/api/video/enums/{category}` | capcut-cli enum slugs (transitions, masks, fonts, ...) |
+| GET | `/api/video/actions` | Named actions shared by the UI and agents |
+| POST | `/api/video/projects/{id}/action` | Run one named action (add text/effect/filter/fade/keyframe, restyle, loudness, exports, preview, soft subtitles, undo/redo/history) |
+| GET | `/api/video/projects/{id}/files/{path}` | Download a generated file (exports, zips, previews) |
 | POST | `/api/video/projects/{id}/render` | Mux browser-encoded H.264 with the project audio |
 | GET | `/api/video/projects/{id}/renders/{file}` | Download a rendered MP4 |
 

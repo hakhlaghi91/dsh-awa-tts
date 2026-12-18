@@ -11,7 +11,7 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -19,6 +19,7 @@ import { pipeline } from 'node:stream/promises'
 import { connect as netConnect } from 'node:net'
 import { promisify } from 'node:util'
 import { AwaError } from './errors.js'
+import { extractSubtitles } from './youtube.js'
 
 const exec = promisify(execFile)
 /** capcut-cli entry point, resolved next to this package rather than the cwd. */
@@ -486,6 +487,152 @@ export function videoRoutes({ videoStore }) {
     draftUrl: project.draft ? `/api/video/projects/${project.id}/draft` : null,
   })
 
+  /* ---------- draft history (undo / redo) ---------- */
+
+  const historyDir = (project) => join(videoStore.dir(project.id), 'history')
+
+  const readHistory = async (project) => {
+    try {
+      return JSON.parse(await readFile(join(historyDir(project), 'index.json'), 'utf8'))
+    } catch {
+      return { position: 0, entries: [] }
+    }
+  }
+
+  const writeHistory = (project, index) =>
+    writeFile(join(historyDir(project), 'index.json'), `${JSON.stringify(index, null, 2)}\n`, 'utf8')
+
+  /** Baseline entry so the first action already has something to undo to. */
+  const historyEnsure = async (project) => {
+    const base = historyDir(project)
+    await mkdir(base, { recursive: true })
+    let index = await readHistory(project)
+    if (!index.entries.length) {
+      const dir = `snap-${Date.now()}-base`
+      await cp(project.draft.path, join(base, dir), { recursive: true })
+      index = { position: 0, entries: [{ dir, label: 'baseline', at: nowIso() }] }
+      await writeHistory(project, index)
+    }
+    return index
+  }
+
+  /** Make sure the pre-action state exists in history before a mutation. */
+  const historyBegin = async (project) => {
+    if (!project.draft?.path) return
+    await historyEnsure(project)
+  }
+
+  /** Store the draft state produced by a mutation so it can be undone. */
+  const snapshotDraft = async (project, label) => {
+    if (!project.draft?.path) return null
+    const index = await historyEnsure(project)
+    const base = historyDir(project)
+    index.entries = index.entries.slice(0, index.position + 1)
+    while (index.entries.length >= 40) {
+      const old = index.entries.shift()
+      await rm(join(base, old.dir), { recursive: true, force: true })
+    }
+    const dir = `snap-${Date.now()}`
+    await cp(project.draft.path, join(base, dir), { recursive: true })
+    index.entries.push({ dir, label, at: nowIso() })
+    index.position = index.entries.length - 1
+    await writeHistory(project, index)
+    return { position: index.position, total: index.entries.length }
+  }
+
+  const travelHistory = async (project, direction) => {
+    if (!project.draft?.path) {
+      throw new AwaError('NOT_FOUND', 'No draft has been built yet.')
+    }
+    const base = historyDir(project)
+    const index = await readHistory(project)
+    const target = index.position + (direction === 'undo' ? -1 : 1)
+    if (target < 0 || target >= index.entries.length) {
+      throw new AwaError('VALIDATION_ERROR', direction === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.')
+    }
+    const entry = index.entries[target]
+    await rm(project.draft.path, { recursive: true, force: true })
+    await cp(join(base, entry.dir), project.draft.path, { recursive: true })
+    index.position = target
+    await writeHistory(project, index)
+    return { position: index.position, total: index.entries.length, label: entry.label }
+  }
+
+  /* ---------- zip (stored entries, no dependency) ---------- */
+
+  const crcTable = (() => {
+    const table = new Uint32Array(256)
+    for (let n = 0; n < 256; n += 1) {
+      let c = n
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+      table[n] = c >>> 0
+    }
+    return table
+  })()
+
+  const crc32 = (buffer) => {
+    let crc = 0xffffffff
+    for (const byte of buffer) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8)
+    return (crc ^ 0xffffffff) >>> 0
+  }
+
+  const makeZip = (files) => {
+    const locals = []
+    const centrals = []
+    let offset = 0
+    for (const file of files) {
+      const name = Buffer.from(file.name, 'utf8')
+      const data = file.data
+      const crc = crc32(data)
+      const local = Buffer.alloc(30)
+      local.writeUInt32LE(0x04034b50, 0)
+      local.writeUInt16LE(20, 4)
+      local.writeUInt16LE(0x0800, 6)
+      local.writeUInt16LE(0, 8)
+      local.writeUInt32LE(0, 10)
+      local.writeUInt32LE(crc, 14)
+      local.writeUInt32LE(data.length, 18)
+      local.writeUInt32LE(data.length, 22)
+      local.writeUInt16LE(name.length, 26)
+      local.writeUInt16LE(0, 28)
+      locals.push(local, name, data)
+      const central = Buffer.alloc(46)
+      central.writeUInt32LE(0x02014b50, 0)
+      central.writeUInt16LE(20, 4)
+      central.writeUInt16LE(20, 6)
+      central.writeUInt16LE(0x0800, 8)
+      central.writeUInt32LE(crc, 16)
+      central.writeUInt32LE(data.length, 20)
+      central.writeUInt32LE(data.length, 24)
+      central.writeUInt16LE(name.length, 28)
+      central.writeUInt32LE(offset, 42)
+      centrals.push(central, name)
+      offset += local.length + name.length + data.length
+    }
+    const centralBuffer = Buffer.concat(centrals)
+    const end = Buffer.alloc(22)
+    end.writeUInt32LE(0x06054b50, 0)
+    end.writeUInt16LE(files.length, 8)
+    end.writeUInt16LE(files.length, 10)
+    end.writeUInt32LE(centralBuffer.length, 12)
+    end.writeUInt32LE(offset, 16)
+    return Buffer.concat([...locals, centralBuffer, end])
+  }
+
+  const zipDirectory = async (root, prefix = '') => {
+    const entries = []
+    const walk = async (dir, base) => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const absolute = join(dir, entry.name)
+        const relative = base ? `${base}/${entry.name}` : entry.name
+        if (entry.isDirectory()) await walk(absolute, relative)
+        else if (entry.isFile()) entries.push({ name: prefix + relative, data: await readFile(absolute) })
+      }
+    }
+    await walk(root, '')
+    return entries
+  }
+
   const saveUpload = async (request, target) => {
     await mkdir(join(target, '..'), { recursive: true })
     let size = 0
@@ -555,6 +702,232 @@ export function videoRoutes({ videoStore }) {
         push(`subtitles skipped: ${detail}`)
       }
     })
+  }
+
+  /* ---------- named actions (shared by the UI and agents) ---------- */
+
+  const requireDraft = (project) => {
+    if (!project.draft?.path) throw new AwaError('NOT_FOUND', 'No draft has been built yet.')
+    return project.draft.path
+  }
+
+  const exportsDir = async (project) => {
+    const dir = join(videoStore.dir(project.id), 'exports')
+    await mkdir(dir, { recursive: true })
+    return dir
+  }
+
+  const latestRender = (project) => {
+    const render = project.renders?.[0]
+    if (!render) throw new AwaError('NOT_FOUND', 'No rendered MP4 exists yet.')
+    return join(videoStore.dir(project.id), render.file)
+  }
+
+  const actions = {
+    'add-text': {
+      description: 'Add one text segment to the draft.',
+      params: { start: 'seconds', duration: 'seconds', text: 'string' },
+      mutates: true,
+      run: async (project, body) =>
+        runCapcut(
+          ['add-text', requireDraft(project), String(body.start ?? 0), String(body.duration ?? 3), String(body.text ?? 'متن')],
+          { cwd: videoStore.dir(project.id) },
+        ),
+    },
+    'add-effect': {
+      description: 'Add a scene effect on its own track.',
+      params: { slug: 'string', start: 'seconds', duration: 'seconds' },
+      mutates: true,
+      run: async (project, body) =>
+        runCapcut(
+          ['add-effect', requireDraft(project), String(body.slug), String(body.start ?? 0), String(body.duration ?? 3)],
+          { cwd: videoStore.dir(project.id) },
+        ),
+    },
+    'add-filter': {
+      description: 'Add a colour filter on its own track.',
+      params: { slug: 'string', start: 'seconds', duration: 'seconds' },
+      mutates: true,
+      run: async (project, body) =>
+        runCapcut(
+          ['add-filter', requireDraft(project), String(body.slug), String(body.start ?? 0), String(body.duration ?? 3)],
+          { cwd: videoStore.dir(project.id) },
+        ),
+    },
+    'add-sticker': {
+      description: 'Add a sticker by resource id.',
+      params: { resourceId: 'string', start: 'seconds', duration: 'seconds' },
+      mutates: true,
+      run: async (project, body) =>
+        runCapcut(
+          ['add-sticker', requireDraft(project), String(body.resourceId), String(body.start ?? 0), String(body.duration ?? 3)],
+          { cwd: videoStore.dir(project.id) },
+        ),
+    },
+    'add-sfx': {
+      description: 'Add a sound effect on its own track.',
+      params: { slug: 'string', start: 'seconds', duration: 'seconds' },
+      mutates: true,
+      run: async (project, body) =>
+        runCapcut(
+          ['add-sfx', requireDraft(project), String(body.slug), String(body.start ?? 0), String(body.duration ?? 2)],
+          { cwd: videoStore.dir(project.id) },
+        ),
+    },
+    'audio-fade': {
+      description: 'Fade an audio segment in and/or out.',
+      params: { segmentId: 'string', fadeIn: 'seconds', fadeOut: 'seconds' },
+      mutates: true,
+      run: async (project, body) => {
+        const args = ['audio-fade', requireDraft(project), String(body.segmentId)]
+        if (Number(body.fadeIn) > 0) args.push('--in', String(body.fadeIn))
+        if (Number(body.fadeOut) > 0) args.push('--fade-out', String(body.fadeOut))
+        return runCapcut(args, { cwd: videoStore.dir(project.id) })
+      },
+    },
+    keyframe: {
+      description: 'Add a keyframe (position/scale/rotation/alpha/volume).',
+      params: { segmentId: 'string', property: 'string', time: 'seconds', value: 'number' },
+      mutates: true,
+      run: async (project, body) =>
+        runCapcut(
+          ['keyframe', requireDraft(project), String(body.segmentId), String(body.property), String(body.time ?? 0), String(body.value ?? 0)],
+          { cwd: videoStore.dir(project.id) },
+        ),
+    },
+    restyle: {
+      description: 'Copy one text segment style onto every caption.',
+      params: { fromSegmentId: 'string' },
+      mutates: true,
+      run: async (project, body) => {
+        const dir = videoStore.dir(project.id)
+        const draft = requireDraft(project)
+        const preset = join(dir, 'exports', `preset-${Date.now()}.json`)
+        await mkdir(join(dir, 'exports'), { recursive: true })
+        await runCapcut(['make-preset', draft, String(body.fromSegmentId), '--out', preset], { cwd: dir })
+        return runCapcut(['restyle', draft, '--preset', preset], { cwd: dir })
+      },
+    },
+    loudness: {
+      description: 'Measure and apply loudness normalisation to the draft audio.',
+      params: { target: 'LUFS (default -14)' },
+      mutates: true,
+      run: async (project, body) =>
+        runCapcut(
+          ['loudness', requireDraft(project), '--target', String(body.target ?? -14), '--apply'],
+          { cwd: videoStore.dir(project.id) },
+        ),
+    },
+    'export-ass': {
+      description: 'Write styled ASS subtitles and return the download path.',
+      params: {},
+      mutates: false,
+      run: async (project) => {
+        const dir = await exportsDir(project)
+        const out = join(dir, 'captions.ass')
+        await runCapcut(['export-ass', requireDraft(project), '--out', out], { cwd: videoStore.dir(project.id) })
+        return { file: 'exports/captions.ass', url: `/api/video/projects/${project.id}/files/exports/captions.ass` }
+      },
+    },
+    'export-timeline': {
+      description: 'Write an OpenTimelineIO JSON handoff file.',
+      params: {},
+      mutates: false,
+      run: async (project) => {
+        const dir = await exportsDir(project)
+        const out = join(dir, 'timeline.otio')
+        await runCapcut(['export-timeline', requireDraft(project), '--out', out], { cwd: videoStore.dir(project.id) })
+        return { file: 'exports/timeline.otio', url: `/api/video/projects/${project.id}/files/exports/timeline.otio` }
+      },
+    },
+    'zip-draft': {
+      description: 'Zip the whole draft folder for transfer.',
+      params: {},
+      mutates: false,
+      run: async (project) => {
+        const dir = await exportsDir(project)
+        const files = await zipDirectory(project.draft.path)
+        const zip = makeZip(files)
+        const name = 'draft.zip'
+        await writeFile(join(dir, name), zip)
+        return {
+          file: `exports/${name}`,
+          bytes: zip.length,
+          entries: files.length,
+          url: `/api/video/projects/${project.id}/files/exports/${name}`,
+        }
+      },
+    },
+    'soft-subtitles': {
+      description: 'Mux the subtitle file into the newest render as a soft track.',
+      params: {},
+      mutates: false,
+      run: async (project) => {
+        const dir = videoStore.dir(project.id)
+        const subtitles = videoStore.mediaPath(project, 'subtitles')
+        if (!subtitles) throw new AwaError('NOT_FOUND', 'No subtitle file has been stored.')
+        const input = latestRender(project)
+        const outName = `soft-${Date.now()}.mp4`
+        const out = join(dir, outName)
+        await runFfmpeg(
+          ['-y', '-loglevel', 'error', '-i', input, '-i', subtitles, '-map', '0', '-map', '1', '-c', 'copy', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=fas', out],
+          { cwd: dir },
+        )
+        project.renders.unshift({ file: outName, bytes: (await stat(out)).size, createdAt: nowIso(), kind: 'soft-subtitles' })
+        return { file: outName, url: `/api/video/projects/${project.id}/renders/${outName}` }
+      },
+    },
+    preview: {
+      description: 'Render a low-resolution ffmpeg proxy of the draft.',
+      params: {},
+      mutates: false,
+      run: async (project) => {
+        const dir = await exportsDir(project)
+        const out = join(dir, 'preview.mp4')
+        await runCapcut(['render', requireDraft(project), '--out', out], { cwd: videoStore.dir(project.id) })
+        return { file: 'exports/preview.mp4', url: `/api/video/projects/${project.id}/files/exports/preview.mp4` }
+      },
+    },
+    'extract-subtitles': {
+      description: 'Fetch subtitles from a YouTube URL into the project.',
+      params: { url: 'string', language: 'string (optional)' },
+      mutates: false,
+      needsDraft: false,
+      run: async (project, body) => {
+        const result = await extractSubtitles({
+          url: String(body.url ?? ''),
+          method: body.method ?? 'auto',
+          ...(body.language ? { settings: { extractLanguage: body.language } } : {}),
+        })
+        const file = 'subtitles.srt'
+        await writeFile(join(videoStore.dir(project.id), 'media', file), result.srt, 'utf8')
+        project.media.subtitles = {
+          file,
+          originalName: `${result.title ?? 'youtube'}.srt`,
+          bytes: Buffer.byteLength(result.srt),
+          uploadedAt: nowIso(),
+        }
+        return { cueCount: result.cueCount, title: result.title ?? null, method: result.method }
+      },
+    },
+    undo: {
+      description: 'Undo the last draft change.',
+      params: {},
+      mutates: false,
+      run: async (project) => travelHistory(project, 'undo'),
+    },
+    redo: {
+      description: 'Redo the last undone draft change.',
+      params: {},
+      mutates: false,
+      run: async (project) => travelHistory(project, 'redo'),
+    },
+    history: {
+      description: 'List draft history entries.',
+      params: {},
+      mutates: false,
+      run: async (project) => readHistory(project),
+    },
   }
 
   return [
@@ -904,6 +1277,58 @@ export function videoRoutes({ videoStore }) {
     },
     {
       method: 'GET',
+      path: /^\/api\/video\/actions$/,
+      handler: () => ({
+        ok: true,
+        actions: Object.entries(actions).map(([name, entry]) => ({
+          name,
+          description: entry.description,
+          params: entry.params,
+          mutates: Boolean(entry.mutates),
+        })),
+      }),
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/video\/projects\/([^/]+)\/action$/,
+      handler: async ({ params, body }) => {
+        const project = videoStore.require(params[0])
+        const name = String(body.action ?? '')
+        const entry = actions[name]
+        if (!entry) {
+          throw new AwaError('VALIDATION_ERROR', `Unknown action "${name}".`, {
+            allowed: Object.keys(actions),
+          })
+        }
+        if (entry.mutates) await historyBegin(project)
+        const result = await entry.run(project, body)
+        if (entry.mutates) await snapshotDraft(project, name)
+        await videoStore.save(project)
+        const history = await readHistory(project)
+        return {
+          ok: true,
+          action: name,
+          result,
+          history: { position: history.position, total: history.entries.length },
+        }
+      },
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/video\/projects\/([^/]+)\/files\/([\w./-]+)$/,
+      handler: async ({ params, request, response }) => {
+        const project = videoStore.require(params[0])
+        const root = videoStore.dir(project.id)
+        const file = resolve(root, params[1])
+        if (!file.startsWith(`${root}/`) || params[1].includes('..')) {
+          throw new AwaError('VALIDATION_ERROR', 'Invalid file path.')
+        }
+        await serveFile(request, response, file, contentTypeFor(file))
+        return { handled: true }
+      },
+    },
+    {
+      method: 'GET',
       path: /^\/api\/video\/enums\/([a-z-]+)$/,
       handler: async ({ params }) => {
         const category = params[0]
@@ -938,6 +1363,7 @@ export function videoRoutes({ videoStore }) {
             allowed: [...DRAFT_COMMANDS].sort(),
           })
         }
+        await historyBegin(project)
         const result = await runCapcut([...args, '--project', project.draft.path].filter(Boolean), {
           cwd: videoStore.dir(project.id),
         }).catch(async () => {
@@ -947,6 +1373,7 @@ export function videoRoutes({ videoStore }) {
             cwd: videoStore.dir(project.id),
           })
         })
+        if (DRAFT_COMMANDS.has(args[0])) await snapshotDraft(project, args[0])
         await videoStore.save(project)
         return { ok: true, command: args, result }
       },

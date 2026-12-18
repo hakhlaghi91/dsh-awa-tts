@@ -186,6 +186,63 @@ describe('video project API', () => {
     },
   )
 
+  it('lists the shared actions and rejects unknown ones', async () => {
+    const list = await call('GET', '/api/video/actions')
+    assert.equal(list.status, 200)
+    const names = list.json.actions.map((action) => action.name)
+    for (const expected of ['add-text', 'undo', 'redo', 'zip-draft', 'export-ass', 'soft-subtitles']) {
+      assert.ok(names.includes(expected), `${expected} is listed`)
+    }
+    const bad = await call('POST', `/api/video/projects/${projectId}/action`, { action: 'nope' })
+    assert.equal(bad.status, 400)
+  })
+
+  it('runs actions with undo and redo history', async (t) => {
+    if (!ffmpeg) return t.skip('ffmpeg is not installed')
+    const built = await call('POST', `/api/video/projects/${projectId}/draft`, {})
+    assert.equal(built.status, 200, built.text)
+
+    const added = await call('POST', `/api/video/projects/${projectId}/action`, {
+      action: 'add-text',
+      start: 0.5,
+      duration: 1,
+      text: 'متن آزمایشی',
+    })
+    assert.equal(added.status, 200, added.text)
+    assert.equal(added.json.result.segment_id.length > 0, true)
+
+    const countSegments = async () => {
+      const response = await call('GET', `/api/video/projects/${projectId}/draft`)
+      const rows = response.json.segments?.segments ?? response.json.segments ?? []
+      return rows.length
+    }
+    const countBefore = await countSegments()
+
+    const undone = await call('POST', `/api/video/projects/${projectId}/action`, { action: 'undo' })
+    assert.equal(undone.status, 200, undone.text)
+    assert.equal(await countSegments(), countBefore - 1)
+
+    const redone = await call('POST', `/api/video/projects/${projectId}/action`, { action: 'redo' })
+    assert.equal(redone.status, 200, redone.text)
+    assert.equal(await countSegments(), countBefore)
+  })
+
+  it('exports the draft as ass and zip for download', async (t) => {
+    if (!ffmpeg) return t.skip('ffmpeg is not installed')
+    const ass = await call('POST', `/api/video/projects/${projectId}/action`, { action: 'export-ass' })
+    assert.equal(ass.status, 200, ass.text)
+    const assFile = await fetch(`${base}${ass.json.result.url}`)
+    assert.equal(assFile.status, 200)
+    assert.ok((await assFile.text()).includes('[Script Info]'))
+
+    const zip = await call('POST', `/api/video/projects/${projectId}/action`, { action: 'zip-draft' })
+    assert.equal(zip.status, 200, zip.text)
+    const zipFile = await fetch(`${base}${zip.json.result.url}`)
+    assert.equal(zipFile.status, 200)
+    const bytes = new Uint8Array(await zipFile.arrayBuffer())
+    assert.equal(String.fromCharCode(bytes[0], bytes[1]), 'PK')
+  })
+
   it('validates YouTube input before calling yt-dlp', async () => {
     const bad = await call('POST', '/api/video/youtube/formats', { url: 'https://example.com/x' })
     assert.equal(bad.status, 400)

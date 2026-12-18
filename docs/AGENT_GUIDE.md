@@ -442,6 +442,47 @@ curl -s -X POST "$BASE/api/video/projects/$ID/render?fps=30" \
 - `draft/command` is restricted to a whitelist of capcut-cli commands
   (`segments`, `speed`, `volume`, `trim`, `shift`, `text-style`, `text-anim`,
   `transition`, `mask`, `duplicate`, `remove`, ...).
+
+Named actions are the shared contract between the studio UI and agents:
+`GET /api/video/actions` lists them with their parameters, and
+`POST /api/video/projects/{id}/action` runs one.
+
+```bash
+# what can be done, and with which parameters
+curl -s $BASE/api/video/actions | jq '.actions[] | {name, params, mutates}'
+
+# add a caption at 2s for 3s, then undo and redo it
+curl -s -X POST $BASE/api/video/projects/$ID/action -H 'content-type: application/json' \
+  -d '{"action":"add-text","start":2,"duration":3,"text":"سلام"}' | jq '.result.segment_id'
+curl -s -X POST $BASE/api/video/projects/$ID/action -H 'content-type: application/json' \
+  -d '{"action":"undo"}' | jq '.result'
+curl -s -X POST $BASE/api/video/projects/$ID/action -H 'content-type: application/json' \
+  -d '{"action":"redo"}' | jq '.result'
+
+# exports land under exports/ and download from the files route
+curl -s -X POST $BASE/api/video/projects/$ID/action -H 'content-type: application/json' \
+  -d '{"action":"zip-draft"}' | jq '.result'
+curl -s -o draft.zip "$BASE/api/video/projects/$ID/files/exports/draft.zip"
+```
+
+| Action | Purpose |
+|---|---|
+| `add-text` | caption at `start` for `duration` |
+| `add-effect` / `add-filter` / `add-sfx` | catalog effects by slug |
+| `add-sticker` | sticker by resource id |
+| `audio-fade` | fade in/out one audio segment |
+| `keyframe` | keyframe a property of one segment |
+| `restyle` | copy one text style onto every caption |
+| `loudness` | measure and apply loudness normalisation |
+| `export-ass` / `export-timeline` | styled ASS, OpenTimelineIO handoff |
+| `zip-draft` | zip the whole draft folder |
+| `preview` | low-res ffmpeg proxy of the draft |
+| `soft-subtitles` | mux the SRT into the newest render as a soft track |
+| `extract-subtitles` | fetch subtitles from a YouTube URL |
+| `undo` / `redo` / `history` | draft history (40 states per project) |
+
+Every mutating action is snapshotted, so the studio's undo button and an agent
+call undo the same change. History lives in `data/video/<id>/history/`.
 - `render` accepts raw Annex-B H.264 (what WebCodecs produces) and muxes it
   with the project audio using `-c:v copy`, so no video re-encoding happens on
   the server.

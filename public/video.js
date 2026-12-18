@@ -9,6 +9,10 @@ const videoState = {
   srt: '',
   segments: [],
   selectedSegmentId: null,
+  pps: 30,
+  playhead: 0,
+  waveform: undefined,
+  drag: null,
   enums: { transitions: null, masks: null, 'text-intros': null },
   captionFont: null,
   renderAbort: false,
@@ -154,7 +158,12 @@ async function selectProject(id) {
   const response = await api('GET', `/api/video/projects/${id}`)
   videoState.projectId = id
   videoState.project = response.project
+  videoState.waveform = undefined
+  videoState.playhead = 0
+  videoState.selectedSegmentId = null
   renderProject()
+  reloadDraft().catch(() => {})
+  loadWaveform().then(() => renderTimeline(videoState.segments))
 }
 
 function renderProject() {
@@ -422,39 +431,247 @@ async function generateAudio() {
 
 /* ---------- timeline ---------- */
 
+const TRACK_COLORS = { video: 'video', audio: 'audio', text: 'text' }
+const KIND_LABEL = { video: 'ویدیو', audio: 'صدا', text: 'متن' }
+
+const timelineDuration = () => {
+  const fromSegments = Math.max(
+    0,
+    ...videoState.segments.map((segment) => (segment.start_us + segment.duration_us) / 1e6),
+  )
+  return Math.max(fromSegments, Number(videoState.project?.media?.video?.duration) || 0, 1)
+}
+
+const timelineWidth = () => Math.max(320, timelineDuration() * videoState.pps)
+
+/** Adaptive ruler ticks: a label every ~70px. */
+function renderRuler() {
+  const ruler = $v('#timelineRuler')
+  const width = timelineWidth()
+  const duration = timelineDuration()
+  ruler.style.width = `${width}px`
+  const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]
+  const step = steps.find((value) => value * videoState.pps >= 64) ?? 600
+  const ticks = []
+  for (let time = 0; time <= duration + step; time += step) {
+    const label = step < 1 ? `${time.toFixed(1)}s` : formatClock(time)
+    ticks.push(
+      `<span class="ruler-tick" style="inset-inline-start:${time * videoState.pps}px"><i></i>${label}</span>`,
+    )
+  }
+  ruler.innerHTML = ticks.join('')
+}
+
+/** Decode the project audio once and cache min/max peaks. */
+async function loadWaveform() {
+  if (videoState.waveform !== undefined) return videoState.waveform
+  const audio = videoState.project?.media?.audio
+  if (!audio) {
+    videoState.waveform = null
+    return null
+  }
+  try {
+    const bytes = await fetch(audio.url).then((response) => response.arrayBuffer())
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    const context = new AudioCtx()
+    const decoded = await context.decodeAudioData(bytes)
+    const channel = decoded.getChannelData(0)
+    const bins = 600
+    const peak = new Float32Array(bins)
+    const step = Math.max(1, Math.floor(channel.length / bins))
+    for (let bin = 0; bin < bins; bin += 1) {
+      let max = 0
+      for (let i = bin * step; i < Math.min(channel.length, (bin + 1) * step); i += 16) {
+        const value = Math.abs(channel[i])
+        if (value > max) max = value
+      }
+      peak[bin] = max
+    }
+    context.close?.()
+    videoState.waveform = { peaks: peak, duration: decoded.duration }
+  } catch {
+    videoState.waveform = null
+  }
+  return videoState.waveform
+}
+
+function paintWaveform(canvas, startSeconds, durationSeconds) {
+  const wave = videoState.waveform
+  const ctx = canvas.getContext('2d')
+  const width = canvas.width
+  const height = canvas.height
+  ctx.clearRect(0, 0, width, height)
+  ctx.fillStyle = 'rgba(110, 231, 160, 0.75)'
+  for (let x = 0; x < width; x += 1) {
+    const time = startSeconds + (x / width) * durationSeconds
+    if (!wave || time > wave.duration) continue
+    const index = Math.min(wave.peaks.length - 1, Math.floor((time / wave.duration) * wave.peaks.length))
+    const amplitude = wave.peaks[index] ?? 0
+    const bar = Math.max(1, amplitude * height)
+    ctx.fillRect(x, (height - bar) / 2, 1, bar)
+  }
+}
+
 function renderTimeline(segments) {
   const container = $v('#timelineList')
+  const width = timelineWidth()
+  container.style.width = `${width}px`
+  renderRuler()
+  $v('#timelineMeta').textContent = `${formatClock(timelineDuration())} · ${videoState.segments.length} قطعه · ${Math.round(videoState.pps)} px/s`
   if (!segments?.length) {
-    container.innerHTML = '<p class="muted small">تایم‌لاینی ساخته نشده است. «ساخت درفت از ورودی‌ها» را بزنید.</p>'
+    container.innerHTML = '<p class="muted small timeline-empty">تایم‌لاینی ساخته نشده است. «ساخت / به‌روزرسانی درفت» را بزنید.</p>'
+    updatePlayhead()
     return
   }
-  const kindLabel = { video: 'ویدیو', audio: 'صدا', text: 'متن' }
-  const total = Math.max(...segments.map((segment) => segment.start_us + segment.duration_us), 1)
-  container.innerHTML = segments
+  const rows = [...segments].sort(
+    (a, b) => a.start_us - b.start_us || String(a.type).localeCompare(String(b.type)),
+  )
+  container.innerHTML = rows
     .map((segment) => {
       const start = segment.start_us / 1e6
       const duration = segment.duration_us / 1e6
-      const left = (start / total) * 100
-      const width = Math.max(1.5, (duration / total) * 100)
+      const left = start * videoState.pps
+      const blockWidth = Math.max(14, duration * videoState.pps)
+      const kind = TRACK_COLORS[segment.type] ?? 'video'
+      const selected = segment.id === videoState.selectedSegmentId
       return `
-        <div class="timeline-row${segment.id === videoState.selectedSegmentId ? ' selected' : ''}" data-id="${escapeHtml(segment.id)}">
-          <div class="timeline-label ${escapeHtml(segment.type)}">
-            <span>${escapeHtml(kindLabel[segment.type] ?? segment.type)}</span>
+        <div class="timeline-row${selected ? ' selected' : ''}" data-id="${escapeHtml(segment.id)}" data-type="${escapeHtml(segment.type)}" data-start="${start}" data-duration="${duration}">
+          <div class="timeline-label ${kind}">
+            <span class="track-chip">${escapeHtml(KIND_LABEL[segment.type] ?? segment.type)}</span>
             <span class="timeline-time">${formatClock(start)} +${formatClock(duration)}</span>
           </div>
-          <div class="timeline-track">
-            <div class="timeline-block ${escapeHtml(segment.type)}" style="inset-inline-start:${left}%;width:${width}%">
-              ${escapeHtml(String(segment.label ?? '').slice(0, 40))}
+          <div class="timeline-track" style="width:${width}px">
+            <div class="timeline-block ${kind}" data-id="${escapeHtml(segment.id)}" style="left:${left}px;width:${blockWidth}px">
+              <span class="trim-handle start" data-trim="start"></span>
+              <span class="block-label">${escapeHtml(String(segment.label ?? '').slice(0, 60))}</span>
+              <canvas class="block-canvas" width="${Math.max(1, Math.round(blockWidth))}" height="34"></canvas>
+              <span class="trim-handle end" data-trim="end"></span>
             </div>
-          </div>
-          <div class="timeline-actions">
-            <button class="btn small ghost" data-op="volume" data-id="${escapeHtml(segment.id)}" title="حجم صدا">🔊</button>
-            <button class="btn small ghost" data-op="speed" data-id="${escapeHtml(segment.id)}" title="سرعت">⏩</button>
-            <button class="btn small ghost" data-op="remove" data-id="${escapeHtml(segment.id)}" title="حذف">🗑</button>
           </div>
         </div>`
     })
     .join('')
+
+  for (const row of rows) {
+    const block = container.querySelector(`.timeline-block[data-id="${row.id}"]`)
+    const canvas = block?.querySelector('canvas')
+    if (!canvas) continue
+    if (row.type === 'audio' && videoState.waveform) {
+      paintWaveform(canvas, row.start_us / 1e6, row.duration_us / 1e6)
+    }
+  }
+  updatePlayhead()
+}
+
+/* ---------- playhead / zoom / transport ---------- */
+
+function updatePlayhead() {
+  const left = videoState.playhead * videoState.pps
+  const playhead = $v('#playhead')
+  if (playhead) playhead.style.insetInlineStart = `${left}px`
+  vSet('#playheadTime', `${Math.floor(videoState.playhead / 60)}:${(videoState.playhead % 60).toFixed(1).padStart(4, '0')}`)
+  const duration = timelineDuration()
+  vSet('#videoDuration', `${Math.floor(duration / 60)}:${(duration % 60).toFixed(1).padStart(4, '0')}`)
+}
+
+function seekTo(seconds) {
+  const duration = timelineDuration()
+  videoState.playhead = Math.min(Math.max(0, seconds), duration)
+  const preview = $v('#videoPreview')
+  if (preview && Number.isFinite(preview.duration)) {
+    preview.currentTime = Math.min(videoState.playhead, preview.duration || 0)
+  }
+  updatePlayhead()
+}
+
+function zoomToSlider(pps) {
+  const min = 6
+  const max = 120
+  return Math.round((Math.log(pps / min) / Math.log(max / min)) * 100)
+}
+
+function sliderToZoom(value) {
+  const min = 6
+  const max = 120
+  return min * (max / min) ** (Number(value) / 100)
+}
+
+function applyZoom(value) {
+  videoState.pps = sliderToZoom(value)
+  renderTimeline(videoState.segments)
+}
+
+/* ---------- timeline drag / trim ---------- */
+
+function beginTimelineDrag(event) {
+  const block = event.target.closest('.timeline-block')
+  if (!block) {
+    const track = event.target.closest('.timeline-track')
+    if (track) {
+      const rect = track.getBoundingClientRect()
+      seekTo((event.clientX - rect.left) / videoState.pps)
+    }
+    return
+  }
+  event.preventDefault()
+  const handle = event.target.closest('.trim-handle')
+  const id = block.dataset.id
+  const segment = videoState.segments.find((item) => item.id === id)
+  if (!segment) return
+  const state = {
+    id,
+    mode: handle ? `trim-${handle.dataset.trim}` : 'move',
+    startX: event.clientX,
+    startLeft: (segment.start_us / 1e6) * videoState.pps,
+    startWidth: Math.max(14, (segment.duration_us / 1e6) * videoState.pps),
+    moved: false,
+  }
+  videoState.drag = state
+  block.classList.add('dragging')
+  const onMove = (moveEvent) => {
+    const delta = moveEvent.clientX - state.startX
+    if (Math.abs(delta) > 3) state.moved = true
+    if (state.mode === 'move') {
+      block.style.left = `${Math.max(0, state.startLeft + delta)}px`
+    } else if (state.mode === 'trim-end') {
+      block.style.width = `${Math.max(14, state.startWidth + delta)}px`
+    } else {
+      const width = Math.max(14, state.startWidth - delta)
+      block.style.width = `${width}px`
+      block.style.left = `${Math.max(0, state.startLeft + (state.startWidth - width))}px`
+    }
+  }
+  const onUp = async (upEvent) => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    block.classList.remove('dragging')
+    videoState.drag = null
+    const deltaSeconds = (upEvent.clientX - state.startX) / videoState.pps
+    if (!state.moved) {
+      openSegmentEditor(id)
+      return
+    }
+    videoState.suppressClick = Date.now() + 400
+    const rounded = Math.round(deltaSeconds * 10) / 10
+    try {
+      if (state.mode === 'move') {
+        await draftCommand(['shift', id, `${rounded >= 0 ? '+' : ''}${rounded}s`])
+      } else if (state.mode === 'trim-end') {
+        const duration = Math.max(0.2, segment.duration_us / 1e6 + rounded)
+        await draftCommand(['trim', id, '0', duration.toFixed(2)])
+      } else {
+        const duration = Math.max(0.2, segment.duration_us / 1e6 - rounded)
+        await draftCommand(['shift', id, `${rounded >= 0 ? '+' : ''}${rounded}s`])
+        await draftCommand(['trim', id, '0', duration.toFixed(2)])
+      }
+      toast('تایم‌لاین به‌روز شد', 'ok')
+    } catch (error) {
+      showError(error)
+      await reloadDraft()
+    }
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
 }
 
 async function buildDraft() {
@@ -465,6 +682,7 @@ async function buildDraft() {
   try {
     const response = await api('POST', `/api/video/projects/${videoState.projectId}/draft`, {
       originalVolume: Number($v('#originalVolume').value || 0) / 100,
+      audioStart: Number($v('#audioStart').value || 0) || 0,
     })
     vSet(
       '#draftStatus',
@@ -489,6 +707,47 @@ async function reloadDraft() {
     renderTimeline(videoState.segments)
   } catch (error) {
     if (!String(error.message).includes('No draft')) showError(error)
+  }
+}
+
+async function videoAction(action, payload = {}) {
+  if (!videoState.projectId) throw new Error('اول یک پروژه بسازید')
+  const response = await api('POST', `/api/video/projects/${videoState.projectId}/action`, {
+    action,
+    ...payload,
+  })
+  return response
+}
+
+async function refreshHistory() {
+  const container = $v('#historyList')
+  if (!container) return
+  try {
+    const response = await videoAction('history')
+    const history = response.result ?? { position: 0, entries: [] }
+    container.innerHTML = (history.entries ?? [])
+      .map(
+        (entry, index) =>
+          `<div class="history-row${index === history.position ? ' current' : ''}">
+             <span>${escapeHtml(entry.label)}</span>
+             <span class="muted small">${escapeHtml(new Date(entry.at).toLocaleTimeString('fa-IR'))}</span>
+           </div>`,
+      )
+      .join('') || '<p class="muted small">تاریخچه‌ای نیست.</p>'
+    vSet('#historyStatus', `موقعیت ${history.position} از ${Math.max(0, (history.entries ?? []).length - 1)}`)
+  } catch (error) {
+    vSet('#historyStatus', error.message)
+  }
+}
+
+async function travelHistory(direction) {
+  try {
+    await videoAction(direction)
+    await reloadDraft()
+    await refreshHistory()
+    toast(direction === 'undo' ? 'واگرد انجام شد' : 'دوباره انجام شد', 'ok')
+  } catch (error) {
+    showError(error)
   }
 }
 
@@ -555,6 +814,11 @@ function openSegmentEditor(id) {
   $v('#segTrimDuration').value = (segment.duration_us / 1e6).toFixed(2)
   $v('#segTransition').value = ''
   $v('#segMask').value = ''
+  $v('#segFadeIn').value = ''
+  $v('#segFadeOut').value = ''
+  $v('#segKeyframeProperty').value = ''
+  $v('#segKeyframeTime').value = ''
+  $v('#segKeyframeValue').value = ''
   vSet('#segmentEditorStatus', '')
   renderTimeline(videoState.segments)
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -616,6 +880,26 @@ async function applySegmentEditor() {
   if (transition) commands.push(['transition', id, transition])
   const mask = $v('#segMask').value
   if (mask) commands.push(['mask', id, mask])
+  const fadeIn = Number($v('#segFadeIn').value) || 0
+  const fadeOut = Number($v('#segFadeOut').value) || 0
+  if (fadeIn > 0 || fadeOut > 0) {
+    commands.push([
+      'audio-fade',
+      id,
+      ...(fadeIn > 0 ? ['--in', String(fadeIn)] : []),
+      ...(fadeOut > 0 ? ['--fade-out', String(fadeOut)] : []),
+    ])
+  }
+  const keyframeProperty = $v('#segKeyframeProperty').value
+  if (keyframeProperty) {
+    commands.push([
+      'keyframe',
+      id,
+      keyframeProperty,
+      String(Number($v('#segKeyframeTime').value) || 0),
+      String(Number($v('#segKeyframeValue').value) || 0),
+    ])
+  }
 
   if (!commands.length) {
     vSet('#segmentEditorStatus', 'تغییری برای اعمال نیست.')
@@ -1065,27 +1349,197 @@ function bindVideoTab() {
   $v('#segApply').addEventListener('click', () => applySegmentEditor())
   $v('#segDelete').addEventListener('click', () => removeSelectedSegment())
   $v('#segDuplicate').addEventListener('click', () => duplicateSelectedSegment())
-  $v('#renderVideo').addEventListener('click', () => renderVideo())
-  $v('#cancelRender').addEventListener('click', () => {
-    videoState.renderAbort = true
-  })
-  $v('#timelineList').addEventListener('click', async (event) => {
-    const button = event.target.closest('button[data-op]')
-    if (!button) {
-      const row = event.target.closest('.timeline-row')
-      if (row) openSegmentEditor(row.dataset.id)
-      return
-    }
-    const { op, id } = button.dataset
+  $v('#segRestyle').addEventListener('click', async () => {
+    const segment = selectedSegment()
+    if (!segment || segment.type !== 'text') return toast('یک قطعهٔ متنی انتخاب کنید', 'bad')
     try {
-      if (op === 'volume') await draftCommand(['volume', id, '0.3'])
-      else if (op === 'speed') await draftCommand(['speed', id, '1.25'])
-      else if (op === 'remove') await draftCommand(['remove', id])
-      toast('تایم‌لاین به‌روز شد', 'ok')
+      await videoAction('restyle', { fromSegmentId: segment.id })
+      await reloadDraft()
+      toast('استایل روی همهٔ متن‌ها اعمال شد', 'ok')
     } catch (error) {
       showError(error)
     }
   })
+  $v('#renderVideo').addEventListener('click', () => renderVideo())
+  $v('#cancelRender').addEventListener('click', () => {
+    videoState.renderAbort = true
+  })
+  /* tool tabs */
+  $v('#videoToolTabs').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-tool]')
+    if (!button) return
+    const tool = button.dataset.tool
+    document.querySelectorAll('#videoToolTabs button').forEach((node) => {
+      node.classList.toggle('active', node === button)
+    })
+    document.querySelectorAll('.tool-panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.dataset.panel === tool)
+    })
+    if (tool === 'effects') loadEffectEnums()
+    if (tool === 'history') refreshHistory()
+  })
+
+  /* transport */
+  $v('#playPause').addEventListener('click', () => {
+    const preview = $v('#videoPreview')
+    if (preview.paused) preview.play().catch(showError)
+    else preview.pause()
+  })
+  $v('#videoPreview').addEventListener('play', () => vSet('#playPause', '⏸'))
+  $v('#videoPreview').addEventListener('pause', () => vSet('#playPause', '▶'))
+  $v('#videoPreview').addEventListener('timeupdate', () => {
+    videoState.playhead = $v('#videoPreview').currentTime
+    updatePlayhead()
+  })
+  $v('#videoPreview').addEventListener('loadedmetadata', () => updatePlayhead())
+
+  /* zoom */
+  $v('#timelineZoom').value = String(zoomToSlider(videoState.pps))
+  $v('#timelineZoom').addEventListener('input', (event) => applyZoom(event.target.value))
+  $v('#zoomIn').addEventListener('click', () => {
+    $v('#timelineZoom').value = String(Math.min(100, Number($v('#timelineZoom').value) + 8))
+    applyZoom($v('#timelineZoom').value)
+  })
+  $v('#zoomOut').addEventListener('click', () => {
+    $v('#timelineZoom').value = String(Math.max(0, Number($v('#timelineZoom').value) - 8))
+    applyZoom($v('#timelineZoom').value)
+  })
+
+  /* timeline gestures */
+  $v('#timelineScroll').addEventListener('pointerdown', beginTimelineDrag)
+  $v('#timelineList').addEventListener('click', (event) => {
+    if (Date.now() < (videoState.suppressClick ?? 0)) return
+    const block = event.target.closest('.timeline-block')
+    if (block) openSegmentEditor(block.dataset.id)
+  })
+
+  /* history */
+  $v('#undoBtn').addEventListener('click', () => travelHistory('undo'))
+  $v('#redoBtn').addEventListener('click', () => travelHistory('redo'))
+  $v('#historyUndo').addEventListener('click', () => travelHistory('undo'))
+  $v('#historyRedo').addEventListener('click', () => travelHistory('redo'))
+  $v('#historyRefresh').addEventListener('click', () => refreshHistory())
+
+  /* text */
+  $v('#addTextAtPlayhead').addEventListener('click', async () => {
+    const text = $v('#newTextContent').value.trim()
+    if (!text) return toast('متن را بنویسید', 'bad')
+    try {
+      await videoAction('add-text', {
+        start: Number(videoState.playhead.toFixed(2)),
+        duration: Number($v('#newTextDuration').value) || 3,
+        text,
+      })
+      $v('#newTextContent').value = ''
+      await reloadDraft()
+      toast('متن اضافه شد', 'ok')
+    } catch (error) {
+      showError(error)
+    }
+  })
+  $v('#extractYoutubeSrt').addEventListener('click', async () => {
+    const url = $v('#youtubeUrl').value.trim()
+    if (!url) return toast('لینک یوتیوب را در تب مدیا وارد کنید', 'bad')
+    vSet('#srtStatus', 'در حال استخراج از یوتیوب…')
+    try {
+      const response = await videoAction('extract-subtitles', { url })
+      const srt = await fetch(videoState.project.media.subtitles.url).then((r) => r.text())
+      $v('#videoSrtText').value = srt
+      videoState.srt = srt
+      videoState.cues = parseSrt(srt)
+      vSet('#srtStatus', `${response.result.cueCount} خط از یوتیوب ذخیره شد`)
+      await selectProject(videoState.projectId)
+    } catch (error) {
+      vSet('#srtStatus', '')
+      showError(error)
+    }
+  })
+
+  /* effects */
+  $v('#addEffect').addEventListener('click', () => addTimelineEffect('add-effect', $v('#effectSlug').value))
+  $v('#addFilter').addEventListener('click', () => addTimelineEffect('add-filter', $v('#filterSlug').value))
+  $v('#addSfx').addEventListener('click', () => addTimelineEffect('add-sfx', $v('#sfxSlug').value, 2))
+
+  /* audio mix */
+  $v('#normalizeLoudness').addEventListener('click', async () => {
+    vSet('#mixStatus', 'در حال اندازه‌گیری بلندی صدا…')
+    try {
+      await videoAction('loudness', { target: -14 })
+      vSet('#mixStatus', 'بلندی صدا نرمال شد.')
+      await reloadDraft()
+    } catch (error) {
+      vSet('#mixStatus', '')
+      showError(error)
+    }
+  })
+
+  /* exports */
+  const runExport = async (action, statusSelector = '#exportStatus') => {
+    vSet(statusSelector, 'در حال ساخت…')
+    try {
+      const response = await videoAction(action)
+      const result = response.result ?? {}
+      vSet(statusSelector, `آماده شد: ${result.file ?? JSON.stringify(result)}`)
+      if (result.url) window.open(result.url, '_blank')
+    } catch (error) {
+      vSet(statusSelector, '')
+      showError(error)
+    }
+  }
+  $v('#exportAss').addEventListener('click', () => runExport('export-ass'))
+  $v('#exportOtio').addEventListener('click', () => runExport('export-timeline'))
+  $v('#zipDraft').addEventListener('click', () => runExport('zip-draft'))
+  $v('#previewDraft').addEventListener('click', () => runExport('preview'))
+  $v('#softSubtitles').addEventListener('click', async () => {
+    vSet('#renderStatus', 'در حال افزودن زیرنویس نرم…')
+    try {
+      const response = await videoAction('soft-subtitles')
+      vSet('#renderStatus', `زیرنویس نرم ساخته شد: ${response.result.file}`)
+      const output = $v('#renderOutput')
+      output.src = `${response.result.url}?t=${Date.now()}`
+      output.classList.remove('hidden')
+    } catch (error) {
+      vSet('#renderStatus', '')
+      showError(error)
+    }
+  })
+}
+
+async function loadEffectEnums() {
+  const fill = async (category, selector, labelKey = 'name') => {
+    const select = $v(selector)
+    if (!select || select.dataset.loaded) return
+    try {
+      const response = await api('GET', `/api/video/enums/${category}`)
+      const items = response.items ?? []
+      select.innerHTML = items
+        .map((item) => `<option value="${escapeHtml(item.slug)}">${escapeHtml(item[labelKey] ?? item.slug)}</option>`)
+        .join('')
+      select.dataset.loaded = '1'
+    } catch (error) {
+      console.warn('enums', category, error.message)
+    }
+  }
+  await Promise.all([
+    fill('scene-effects', '#effectSlug'),
+    fill('filters', '#filterSlug'),
+    fill('audio-effects', '#sfxSlug'),
+  ])
+}
+
+async function addTimelineEffect(action, slug, duration = 3) {
+  if (!slug) return toast('یک گزینه انتخاب کنید', 'bad')
+  try {
+    await videoAction(action, {
+      slug,
+      start: Number(videoState.playhead.toFixed(2)),
+      duration,
+    })
+    await reloadDraft()
+    toast('افکت اضافه شد', 'ok')
+  } catch (error) {
+    showError(error)
+  }
 }
 
 window.loadVideoTab = async function loadVideoTab() {
@@ -1104,6 +1558,7 @@ window.loadVideoTab = async function loadVideoTab() {
     }
   }
   await reloadDraft()
+  refreshHistory()
 }
 
 document.addEventListener('DOMContentLoaded', bindVideoTab)

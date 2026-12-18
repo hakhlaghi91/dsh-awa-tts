@@ -84,6 +84,7 @@ curl -s -X POST "$BASE/api/video/projects/$ID/render?fps=30" \
 ```
 
 - رندر در مرورگر با WebCodecs انجام می‌شود و سرور فقط mux می‌کند (`-c:v copy`)، پس کدگذاری ویدیو روی سرور اتفاق نمی‌افتد.
+- برای همهٔ امکانات ویرایشگر (متن، افکت، فید، کی‌فریم، استایل، خروجی‌ها، واگرد/دوباره) از «اکشن‌های مشترک» استفاده کن: `GET /api/video/actions` فهرست و پارامترها را می‌دهد و `POST /api/video/projects/{id}/action` با `{"action":"...", ...}` اجرا می‌کند. خروجی‌ها زیر `exports/` و از مسیر `GET /api/video/projects/{id}/files/{path}` دانلود می‌شوند.
 - کوکی یوتیوب (برای خطای «Sign in to confirm…») در `data/video/cookies.txt` نگهداری می‌شود: `POST /api/video/youtube/cookies`.
 - `draft` تکراری کار نمی‌کند: اگر ورودی‌ها تغییر نکرده باشند همان درفت با `reused: true` برمی‌گردد.
 
