@@ -558,13 +558,19 @@ audio { width: 100%; margin-top: 8px; }
 .segment-editor .row > .field.small { flex: 0 1 120px; }
 .color-input { max-width: 54px; height: 32px; padding: 2px; margin-bottom: 9px; }
 #segTextStyle { border-top: 1px dashed var(--border); margin-top: 8px; padding-top: 4px; }
-#segTextStyle .row { gap: 6px; }
-#tab-video #segTextStyle .row > * { flex: 1 1 calc(50% - 6px); max-width: calc(50% - 6px); min-width: 0; }
-#segTextStyle .field { margin: 4px 0; gap: 2px; }
-#segTextStyle .field > span { font-size: 0.66rem; }
-#segTextStyle input, #segTextStyle select { font-size: 0.7rem; padding: 3px 6px; }
-#segTextStyle .check { font-size: 0.68rem; padding-bottom: 4px; gap: 4px; }
-#segTextStyle .color-input { max-width: 42px; height: 24px; margin-bottom: 4px; padding: 1px; }
+
+/* the whole inspector is a two-column grid, compact enough for a phone */
+#tab-video #segmentEditor .row { gap: 6px; }
+#tab-video #segmentEditor .row > * { flex: 1 1 calc(50% - 6px); max-width: calc(50% - 6px); min-width: 0; }
+#tab-video #segmentEditor .row > .check,
+#tab-video #segmentEditor .row > .color-input { flex: 0 0 auto; max-width: none; }
+#tab-video #segmentEditor .actions { gap: 5px; }
+#tab-video #segmentEditor .actions .btn { flex: 1 1 auto; }
+#segmentEditor .field { margin: 4px 0; gap: 2px; }
+#segmentEditor .field > span { font-size: 0.66rem; }
+#segmentEditor input, #segmentEditor select { font-size: 0.7rem; padding: 3px 6px; }
+#segmentEditor .check { font-size: 0.68rem; padding-bottom: 4px; gap: 4px; }
+#segmentEditor .color-input { max-width: 42px; height: 24px; margin-bottom: 4px; padding: 1px; }
 
 .history-list { display: flex; flex-direction: column; gap: 5px; margin-top: 9px; max-height: 40vh; overflow: auto; }
 .history-row {
