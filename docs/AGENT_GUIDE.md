@@ -488,6 +488,9 @@ call undo the same change. History lives in `data/video/<id>/history/`.
   the server.
 - YouTube downloads need a JS runtime for the player challenge (yt-dlp uses
   Node) and often cookies; both are handled, but stale cookies fail again.
+- Subtitle extraction accepts `ytdlpBinary` and `ytdlpExtraArgs` settings, so
+  the same current yt-dlp (with cookies) can be used for captions:
+  `{"ytdlpBinary":"yt-dlp","ytdlpExtraArgs":["--cookies","<file>"]}`.
 
 ---
 

@@ -30,6 +30,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   minStyleChunkSeconds: 5,
   /** Python interpreter that provides youtube-transcript-api and yt-dlp. */
   pythonBin: '',
+  ytdlpBinary: '',
+  ytdlpExtraArgs: [],
   /** Preferred subtitle language for extraction; auto picks the original. */
   subtitleLanguage: 'auto',
   /** Timeout for one subtitle extraction command. */
@@ -95,6 +97,8 @@ const RULES = {
   emotionIntensity: { type: 'number', min: 1, max: 5, integer: true },
   minStyleChunkSeconds: { type: 'number', min: 0, max: 60 },
   pythonBin: { type: 'string', maxLength: 500 },
+  ytdlpBinary: { type: 'string', maxLength: 500 },
+  ytdlpExtraArgs: { type: 'array', items: { type: 'string', maxLength: 2000 }, maxItems: 64 },
   subtitleLanguage: { type: 'string', maxLength: 50 },
   extractionTimeoutSeconds: { type: 'number', min: 10, max: 600, integer: true },
   translateModel: { type: 'string', minLength: 1, maxLength: 200 },
@@ -145,6 +149,24 @@ function validateSetting(name, value) {
       throw new AwaError('VALIDATION_ERROR', `Setting "${name}" must be a boolean.`, { setting: name, received: typeof value })
     }
     return value
+  }
+  if (rule.type === 'array') {
+    if (!Array.isArray(value)) {
+      throw new AwaError('VALIDATION_ERROR', `Setting "${name}" must be an array.`, { setting: name, received: typeof value })
+    }
+    if (value.length > (rule.maxItems ?? Infinity)) {
+      throw new AwaError('VALIDATION_ERROR', `Setting "${name}" has too many items.`, { setting: name, maxItems: rule.maxItems ?? null })
+    }
+    return value.map((item) => {
+      if (rule.items?.type === 'string' && typeof item !== 'string') {
+        throw new AwaError('VALIDATION_ERROR', `Setting "${name}" accepts strings only.`, { setting: name })
+      }
+      const text = String(item)
+      if (text.length > (rule.items?.maxLength ?? Infinity)) {
+        throw new AwaError('VALIDATION_ERROR', `Setting "${name}" has an item that is too long.`, { setting: name })
+      }
+      return text
+    })
   }
   if (rule.type === 'string' || rule.type === 'url') {
     if (typeof value !== 'string') {

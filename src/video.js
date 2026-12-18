@@ -921,7 +921,13 @@ export function videoRoutes({ videoStore }) {
         const result = await extractSubtitles({
           url: String(body.url ?? ''),
           method: body.method ?? 'auto',
-          ...(body.language ? { settings: { extractLanguage: body.language } } : {}),
+          settings: {
+            // the same yt-dlp options the download path uses: current binary,
+            // Node as the JS runtime and the stored cookies
+            ytdlpBinary: 'yt-dlp',
+            ytdlpExtraArgs: [...(await ytdlpCompatFlags()), ...(await cookieArgs(videoStore))],
+            ...(body.language ? { subtitleLanguage: body.language } : {}),
+          },
         })
         const file = 'subtitles.srt'
         await writeFile(join(videoStore.dir(project.id), 'media', file), result.srt, 'utf8')

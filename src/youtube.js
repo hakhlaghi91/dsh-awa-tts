@@ -231,11 +231,18 @@ export const chooseLanguage = (languages, preferred) => {
 }
 
 const extractWithYtDlp = async ({ url, settings, signal }) => {
-  const python = pythonBinary(settings)
+  // A yt-dlp executable can be selected directly (the packaged binary knows
+  // current YouTube challenges); otherwise the Python module is used.
+  const binary = String(settings.ytdlpBinary ?? '').trim()
+  const command = binary || pythonBinary(settings)
+  const prefix = binary ? [] : ['-m', 'yt_dlp']
+  const extra = Array.isArray(settings.ytdlpExtraArgs)
+    ? settings.ytdlpExtraArgs.map(String)
+    : []
   const timeout = (settings.extractionTimeoutSeconds ?? 120) * 1000
   const listing = await run(
-    python,
-    ['-m', 'yt_dlp', '--list-subs', '--no-warnings', url],
+    command,
+    [...prefix, '--list-subs', '--no-warnings', ...extra, url],
     { timeoutMs: timeout, signal },
   )
   const languages = parseSubtitleList(listing.stdout)
@@ -250,10 +257,9 @@ const extractWithYtDlp = async ({ url, settings, signal }) => {
   const directory = await mkdtemp(join(tmpdir(), 'awa-subs-'))
   try {
     const { stderr } = await run(
-      python,
+      command,
       [
-        '-m',
-        'yt_dlp',
+        ...prefix,
         '--skip-download',
         '--write-subs',
         '--write-auto-subs',
@@ -264,6 +270,7 @@ const extractWithYtDlp = async ({ url, settings, signal }) => {
         '--convert-subs',
         'srt',
         '--no-warnings',
+        ...extra,
         '-o',
         join(directory, '%(id)s.%(ext)s'),
         url,
