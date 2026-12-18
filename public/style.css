@@ -625,3 +625,7 @@ audio { width: 100%; margin-top: 8px; }
   background: linear-gradient(to right, rgba(11, 16, 22, 0.95) 55%, rgba(11, 16, 22, 0));
 }
 .timeline-track { min-width: 100%; }
+
+.create-result { margin-top: 10px; }
+.create-result audio { width: 100%; }
+.create-result .actions { margin-top: 8px; }

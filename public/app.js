@@ -16,6 +16,7 @@ const state = {
   dshProviders: null,
   extractedSrt: '',
   videoTitle: '',
+  createdJobId: null,
 }
 
 const $ = (selector) => document.querySelector(selector)
@@ -587,6 +588,43 @@ $('#previewChunks').addEventListener('click', async () => {
   }
 })
 
+async function waitForCreatedJob(jobId) {
+  const deadline = Date.now() + 45 * 60 * 1000
+  for (;;) {
+    const response = await api('GET', `/api/jobs/${jobId}`)
+    const job = response.job
+    const progress = job.progress ?? {}
+    const percent = Number(progress.percent)
+    $('#createStatus').textContent = `در حال تولید… ${job.status}${Number.isFinite(percent) ? ` · ${Math.round(percent)}٪` : ''}${progress.stage ? ` · ${progress.stage}` : ''}`
+    if (['succeeded', 'failed', 'cancelled'].includes(job.status)) return job
+    if (Date.now() > deadline) throw new Error('زمان تولید صدا به پایان رسید')
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+  }
+}
+
+$('#downloadCreatedAudio').addEventListener('click', () => {
+  if (!state.createdJobId) return
+  const link = document.createElement('a')
+  link.href = `/api/jobs/${state.createdJobId}/audio`
+  link.download = ''
+  document.body.append(link)
+  link.click()
+  link.remove()
+})
+
+$('#sendCreatedAudioToVideo').addEventListener('click', async () => {
+  if (!state.createdJobId) return
+  try {
+    const blob = await fetch(`/api/jobs/${state.createdJobId}/audio`).then((response) => {
+      if (!response.ok) throw new Error(`دریافت صدا ناموفق بود (HTTP ${response.status})`)
+      return response.blob()
+    })
+    await window.attachAudioToVideoEditor?.(blob, 'dub.wav')
+  } catch (error) {
+    showError(error)
+  }
+})
+
 $('#createJob').addEventListener('click', async () => {
   const srt = $('#srtText').value
   if (!srt.trim()) {
@@ -603,11 +641,18 @@ $('#createJob').addEventListener('click', async () => {
       settings: jobSettingsOverride(),
       emotionOverrides: emotionOverridesFromEditor(),
     })
-    $('#createStatus').textContent = ''
-    toast(`کار ${shortId(response.job.id)} ساخته شد`, 'ok')
-    switchTab('jobs')
+    const jobId = response.job.id
+    state.createdJobId = jobId
+    const finished = await waitForCreatedJob(jobId)
+    if (finished.status !== 'succeeded') {
+      throw new Error(finished.error?.message ?? `کار ${finished.status} شد`)
+    }
+    $('#createStatus').textContent = `صدا آماده شد · ${formatDuration(finished.result?.durationSeconds)}`
+    const player = $('#createAudio')
+    player.src = `/api/jobs/${jobId}/audio?t=${Date.now()}`
+    $('#createResult').classList.remove('hidden')
+    toast(`صدا ${shortId(jobId)} آماده شد`, 'ok')
     await loadJobs()
-    await selectJob(response.job.id)
   } catch (error) {
     $('#createStatus').textContent = ''
     showError(error)

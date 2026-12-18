@@ -1746,6 +1746,24 @@ async function addTimelineEffect(action, slug, duration = 3) {
   }
 }
 
+/**
+ * Entry point for other tabs: put an audio blob on the video project (creating
+ * one when needed) and switch to the studio.
+ */
+window.attachAudioToVideoEditor = async (blob, fileName = 'dub.wav') => {
+  if (!videoState.projectId) {
+    const created = await api('POST', '/api/video/projects', { name: 'دوبله آوا' })
+    await refreshProjects(created.project.id)
+  }
+  const file = new File([blob], fileName, { type: blob.type || 'audio/wav' })
+  await uploadMedia('audio', file, { progress: '#audioProgress', status: '#audioStatus' })
+  const player = $v('#generatedAudio')
+  player.src = `${videoState.project.media.audio.url}?t=${Date.now()}`
+  player.classList.remove('hidden')
+  switchTab('video')
+  toast('صدا به ویرایشگر ویدیو ارسال شد', 'ok')
+}
+
 window.loadVideoTab = async function loadVideoTab() {
   checkVideoTools()
   refreshYoutubeCookies()
