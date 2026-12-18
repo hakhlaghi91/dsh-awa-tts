@@ -1296,29 +1296,42 @@ async function renderVideo() {
         await new Promise((resolve) => setTimeout(resolve, 250))
         video.muted = true
         video.currentTime = 0
-        await video.play().catch(() => {})
-        await new Promise((resolve) => {
-          let stopped = false
-          const stop = () => {
-            if (stopped) return
-            stopped = true
-            video.pause()
-            resolve()
-          }
-          const onFrame = (_now, meta) => {
-            if (stopped) return
-            if (videoState.renderAbort || video.ended) {
-              stop()
-              return
+        const playing = await video.play().then(() => true).catch(() => false)
+        if (playing) {
+          await new Promise((resolve) => {
+            let stopped = false
+            let lastFrameAt = Date.now()
+            // A watchdog keeps a stalled playback from hanging the render: if
+            // no frame shows up for a while, the pass ends and the seek pass
+            // takes over.
+            const watchdog = setInterval(() => {
+              if (Date.now() - lastFrameAt > 5000) stop()
+            }, 1000)
+            const stop = () => {
+              if (stopped) return
+              stopped = true
+              clearInterval(watchdog)
+              video.pause()
+              resolve()
             }
-            if (!encoder.encodeQueueSize || encoder.encodeQueueSize <= 6) {
-              encodeFrame(Math.max(0, meta.mediaTime))
+            const onFrame = (_now, meta) => {
+              if (stopped) return
+              lastFrameAt = Date.now()
+              if (videoState.renderAbort || video.ended) {
+                stop()
+                return
+              }
+              if (!encoder.encodeQueueSize || encoder.encodeQueueSize <= 6) {
+                encodeFrame(Math.max(0, meta.mediaTime))
+              }
+              video.requestVideoFrameCallback(onFrame)
             }
+            video.addEventListener('ended', stop, { once: true })
             video.requestVideoFrameCallback(onFrame)
-          }
-          video.addEventListener('ended', stop, { once: true })
-          video.requestVideoFrameCallback(onFrame)
-        })
+          })
+        } else {
+          vSet('#renderStatus', 'پخش خودکار ممکن نشد؛ کدگذاری دقیق…')
+        }
       } else {
         video.pause()
         for (let index = 0; index < totalFrames; index += 1) {
@@ -1327,6 +1340,15 @@ async function renderVideo() {
           await seekVideo(video, time)
           encodeFrame(time)
           await drainQueue()
+          if (index % 15 === 0) {
+            const elapsed = (performance.now() - started) / 1000
+            const perFrame = elapsed / Math.max(1, index + 1)
+            const remaining = Math.max(0, Math.round((totalFrames - index) * perFrame))
+            vSet(
+              '#renderStatus',
+              `کدگذاری دقیق ${Math.round((index / totalFrames) * 100)}٪ · ${index}/${totalFrames} فریم · تقریباً ${formatClock(remaining)} باقی مانده`,
+            )
+          }
         }
       }
       await drainQueue()
