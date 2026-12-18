@@ -87,6 +87,9 @@ The server ships a small RTL Persian console at `/` with no build step:
 
 - **تولید صوت** — upload or paste SRT, preview chunks, pick tone/voice/model,
   enable AI emotion tagging, create a job.
+- **زیرنویس** — extract SRT from a YouTube URL (youtube-transcript-api or
+  yt-dlp), translate it to colloquial/formal Persian with Gemini or the DSH
+  model, download both SRTs, or send the result to the TTS form.
 - **کارها** — live progress, structured errors, logs, detected emotions, audio
   player/download, cancel and delete.
 - **کلیدها** — add/remove/reset Gemini keys with masked display and health.
@@ -117,12 +120,14 @@ desired.)
 | GET/DELETE | `/api/jobs/{id}` | Detail / delete a finished job |
 | GET | `/api/jobs/{id}/errors` | All structured errors |
 | GET | `/api/jobs/{id}/logs` | Paged logs (`limit`, `offset`) |
-| GET | `/api/jobs/{id}/audio` | Download the WAV |
+| GET | `/api/jobs/{id}/audio` | Download the audio (WAV or MP3) |
 | POST | `/api/jobs/{id}/cancel` | Cancel queued or running work |
 | POST | `/api/srt/parse` | Parse SRT into cues (no job) |
 | POST | `/api/srt/chunk` | Preview TTS chunks (no API call) |
 | POST | `/api/style/analyze` | Let a text model pick an emotion per cue |
 | POST | `/api/voice/preview` | Synthesize a short WAV voice sample |
+| POST | `/api/subtitles/extract` | Extract SRT from a YouTube URL (transcript API or yt-dlp) |
+| POST | `/api/translate` | Translate SRT to Persian, keeping cue timings |
 
 Success bodies contain `ok: true`; failures return
 `{ok: false, requestId, error: {code, message, details}}` with an HTTP status
@@ -148,6 +153,15 @@ rejected with the allowed names in `error.details`.
 | `outputFormat` | `wav` | Final container: `wav` or `mp3` |
 | `mp3Bitrate` | `64` | MP3 bitrate in kbps (32–160) |
 | `minStyleChunkSeconds` | `5` | Do not start a style-driven chunk shorter than this |
+| `pythonBin` | `""` | Python with youtube-transcript-api and yt-dlp (auto-detected when empty) |
+| `subtitleLanguage` | `auto` | Preferred source subtitle language |
+| `extractionTimeoutSeconds` | `120` | Timeout for one extraction command |
+| `translateModel` | `gemini-3.5-flash-lite` | Gemini text model for SRT translation |
+| `translateStyle` | `colloquial` | `colloquial` or `formal` Persian |
+| `translateBatchChars` | `2500` | Characters grouped per translation request |
+| `dshModelBaseUrl` | `https://api.subq.ai/v1` | OpenAI-compatible endpoint for the "DSH model" method |
+| `dshModelName` | `subq-savant-1.4` | Model id for that endpoint |
+| `dshApiKeyEnv` | `SUBQ_API_KEY` | Environment variable holding its key |
 | `apiBase` | Gemini v1beta URL | REST base (proxies, tests) |
 | `targetChunkSeconds` | `240` | Soft target spoken length of one request |
 | `maxChunkChars` | `6000` | Hard character cap per request |
@@ -183,11 +197,12 @@ rejected with the allowed names in `error.details`.
    without changing pitch. Only audio that still does not fit is trimmed, and
    that is recorded as an `AUDIO_TRIMMED` error.
 6. **Assemble** every chunk on one timeline at its own cue start, mix overlaps,
-   pad gaps with silence, keep trailing subtitle time silent, then encode WAV.
+   pad gaps with silence, keep trailing subtitle time silent, then encode WAV
+   or MP3.
 
 ## Tone and emotion
 
-- `language` adds an explicit "Speak in …" instruction; `auto` lets the model detect it.
+- `language` adds the language name to the delivery directive; `auto` lets the model detect it.
 - `emotionIntensity` (1–5) controls how often the tagger changes emotion.
 - Per-job `emotionOverrides` (`{cueIndex: emotion}`) win over AI tags; the console exposes them as editable rows after "پیش‌نمایش احساسات".
 - `tonePreset` selects one of the six reading styles (`news`, `storyteller`,
@@ -201,6 +216,28 @@ rejected with the allowed names in `error.details`.
   without creating a job.
 - In `mock` mode tagging uses a deterministic heuristic, so the whole flow works
   offline.
+
+## Subtitle extraction and translation
+
+```bash
+# Extract SRT from a YouTube URL (auto: transcript API, then yt-dlp)
+curl -s -X POST $BASE/api/subtitles/extract -H 'content-type: application/json' \
+  -d '{"url":"https://youtu.be/VIDEO_ID","method":"auto"}' | jq '{method,cueCount,language,srt}'
+
+# Translate it to colloquial Persian, keeping cue timings
+curl -s -X POST $BASE/api/translate -H 'content-type: application/json' \
+  -d "{\"srt\": $(jq -Rs . source.srt), \"method\": \"gemini\", \"style\": \"colloquial\"}" \
+  | jq -r '.srt' > persian.srt
+```
+
+- Extraction needs Python with `youtube-transcript-api` and `yt-dlp`
+  (`pythonBin`; auto-detected from the Persian-dubbing venv when present).
+- `method: "auto"` falls back to yt-dlp and reports the fallback in `warning`.
+- Translation methods: `gemini` (the project's rotating keys, model from
+  `translateModel`) or `dsh` (an OpenAI-compatible endpoint configured by
+  `dshModelBaseUrl`, `dshModelName` and the key in `dshApiKeyEnv`).
+- The output SRT keeps every source cue index and timestamp; only the text is
+  translated.
 
 ## CLI
 
@@ -234,6 +271,8 @@ src/style.js      tone presets, emotions, tagger prompt/parser
 src/catalog.js    TTS model and voice catalogs
 src/mp3.js        MP3 encoding (lamejs)
 src/modelDiscovery.js  live Gemini model list with cache/fallback
+src/youtube.js    YouTube subtitle extraction (transcript API + yt-dlp)
+src/translate.js  SRT translation (Gemini or OpenAI-compatible endpoint)
 src/mock.js       deterministic offline provider
 src/srt.js        SubRip parser/serializer
 src/chunker.js    cue grouping and duration estimates

@@ -98,3 +98,56 @@ export function serializeSrt(cues) {
     .join('\n\n')
     .concat('\n')
 }
+
+/**
+ * Turn overlapping cues (typical for YouTube auto-captions, which roll the
+ * previous line into the next one) into sequential cues.
+ *
+ * Overlapping neighbours are merged with rolling-text de-duplication, but a
+ * merged cue is capped by `maxCueSeconds`/`maxCueChars` so a whole video does
+ * not collapse into one cue. When a cap forces a split, the next cue starts at
+ * the previous cue's end to keep the result non-overlapping and usable for TTS.
+ */
+export function normalizeCues(
+  cues,
+  { maxCueSeconds = 12, maxCueChars = 300 } = {},
+) {
+  const sorted = [...cues].sort((a, b) => a.start - b.start)
+  const out = []
+  let previousRaw = ''
+  for (const cue of sorted) {
+    const text = String(cue.text ?? '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!text) continue
+    const last = out.at(-1)
+    const overlaps = last && cue.start < last.end - 0.001
+    const withinCap =
+      last &&
+      Math.max(last.end, cue.end) - last.start <= maxCueSeconds &&
+      last.text.length + text.length <= maxCueChars
+    if (overlaps && withinCap) {
+      let addition = text
+      if (previousRaw && text.startsWith(previousRaw)) {
+        addition = text.slice(previousRaw.length).trim()
+      } else if (last.text.endsWith(text)) {
+        addition = ''
+      }
+      if (addition && !last.text.endsWith(addition)) {
+        last.text = `${last.text} ${addition}`.trim()
+      }
+      last.end = Math.max(last.end, cue.end)
+    } else {
+      const start = Math.max(cue.start, last?.end ?? 0)
+      out.push({
+        index: out.length + 1,
+        start,
+        end: Math.max(cue.end, start + 0.05),
+        text,
+      })
+    }
+    previousRaw = text
+  }
+  return out.map((cue, index) => ({ ...cue, index: index + 1 }))
+}

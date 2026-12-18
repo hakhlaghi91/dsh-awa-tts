@@ -82,6 +82,45 @@ export function buildOpenApi({ version, url }) {
         },
         delete: { summary: 'Reset settings to defaults', responses: { 200: ok('Defaults') } },
       },
+      '/api/subtitles/extract': {
+        post: {
+          summary: 'Extract SRT subtitles from a YouTube URL',
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              required: ['url'],
+              properties: {
+                url: { type: 'string' },
+                method: { type: 'string', enum: ['auto', 'transcript', 'yt-dlp'] },
+                language: { type: 'string', description: 'Preferred subtitle language; auto keeps the original' },
+                settings: { type: 'object', additionalProperties: true },
+              },
+            }),
+          },
+          responses: { 200: ok('Extracted SRT and metadata'), 400: errorResponse, 502: errorResponse, 503: errorResponse, 504: errorResponse },
+        },
+      },
+      '/api/translate': {
+        post: {
+          summary: 'Translate an SRT to Persian, preserving cue timings',
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              required: ['srt'],
+              properties: {
+                srt: { type: 'string' },
+                method: { type: 'string', enum: ['gemini', 'dsh'] },
+                model: { type: 'string' },
+                style: { type: 'string', enum: ['colloquial', 'formal'] },
+                settings: { type: 'object', additionalProperties: true },
+              },
+            }),
+          },
+          responses: { 200: ok('Translated SRT'), 400: errorResponse, 429: errorResponse, 502: errorResponse },
+        },
+      },
       '/api/keys': {
         get: { summary: 'List configured API keys (masked)', responses: { 200: ok('Keys') } },
         post: {

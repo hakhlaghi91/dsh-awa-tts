@@ -25,6 +25,7 @@
 
     <nav class="tabs" id="tabs">
       <button data-tab="create" class="active">تولید صوت</button>
+      <button data-tab="subtitles">زیرنویس</button>
       <button data-tab="jobs">کارها</button>
       <button data-tab="keys">کلیدها</button>
       <button data-tab="settings">تنظیمات</button>
@@ -114,6 +115,68 @@
             </div>
             <div id="emotionRows" class="emotion-editor"></div>
           </div>
+        </div>
+      </section>
+
+      <section id="tab-subtitles" class="panel">
+        <div class="card">
+          <h2>استخراج زیرنویس از یوتیوب</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>لینک ویدیو</span>
+              <input id="ytUrl" type="text" dir="ltr" placeholder="https://youtu.be/VIDEO_ID" />
+            </label>
+            <label class="field small">
+              <span>روش</span>
+              <select id="ytMethod">
+                <option value="auto">خودکار (transcript سپس yt-dlp)</option>
+                <option value="transcript">youtube-transcript-api</option>
+                <option value="yt-dlp">yt-dlp</option>
+              </select>
+            </label>
+            <label class="field small">
+              <span>زبان زیرنویس</span>
+              <select id="ytLanguage"></select>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="extractSrt" class="btn primary">استخراج SRT</button>
+            <button id="downloadSourceSrt" class="btn ghost" disabled>دانلود SRT</button>
+            <span id="extractStatus" class="muted"></span>
+          </div>
+          <textarea id="sourceSrt" rows="8" placeholder="زیرنویس استخراج‌شده اینجا می‌آید…"></textarea>
+        </div>
+
+        <div class="card">
+          <h2>ترجمهٔ زیرنویس به فارسی</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>روش ترجمه</span>
+              <select id="translateMethod">
+                <option value="gemini">کلیدهای Gemini پروژه</option>
+                <option value="dsh">مدل داخل DSH</option>
+              </select>
+            </label>
+            <label class="field grow">
+              <span>مدل</span>
+              <select id="translateModel"></select>
+            </label>
+            <button id="loadModels" class="btn small ghost" type="button">بارگذاری مدل‌ها</button>
+            <label class="field small">
+              <span>سبک</span>
+              <select id="translateStyle">
+                <option value="colloquial">فارسی عامیانه</option>
+                <option value="formal">فارسی رسمی</option>
+              </select>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="translateSrt" class="btn primary">ترجمه به فارسی</button>
+            <button id="downloadPersianSrt" class="btn ghost" disabled>دانلود SRT فارسی</button>
+            <button id="sendToTts" class="btn ghost">ارسال به تولید صوت</button>
+            <span id="translateStatus" class="muted"></span>
+          </div>
+          <textarea id="persianSrt" rows="8" placeholder="زیرنویس فارسی اینجا می‌آید…"></textarea>
         </div>
       </section>
 

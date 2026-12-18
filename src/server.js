@@ -16,6 +16,8 @@ import { ModelDiscovery } from './modelDiscovery.js'
 import { encodeWav } from './audio.js'
 import { GeminiTtsProvider } from './gemini.js'
 import { MockTtsProvider } from './mock.js'
+import { extractSubtitles } from './youtube.js'
+import { TRANSLATE_STYLES, translateSrt } from './translate.js'
 
 const VERSION = '0.1.0'
 const BODY_LIMIT = 20 * 1024 * 1024
@@ -174,6 +176,8 @@ export function createHandler({
           'POST /api/style/analyze',
           'GET /api/models',
           'POST /api/voice/preview',
+          'POST /api/subtitles/extract',
+          'POST /api/translate',
         ],
       }),
     },
@@ -228,6 +232,8 @@ export function createHandler({
         tones: TONE_PRESETS,
         emotions: EMOTIONS,
         textModels: DEFAULT_TEXT_MODELS,
+        translateStyles: TRANSLATE_STYLES,
+        extractionMethods: ['auto', 'transcript', 'yt-dlp'],
         defaults: { model: DEFAULT_SETTINGS.model, voice: DEFAULT_SETTINGS.voice },
       }),
     },
@@ -438,6 +444,48 @@ export function createHandler({
             disposition: 'inline',
           },
         }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/subtitles\/extract$/,
+      handler: async ({ body }) => {
+        if (typeof body.url !== 'string' || !body.url.trim()) {
+          throw new AwaError('VALIDATION_ERROR', 'The "url" field is required.', {
+            field: 'url',
+            example: 'https://youtu.be/VIDEO_ID',
+          })
+        }
+        const overrides = { ...(body.settings ?? {}) }
+        if (body.language) overrides.subtitleLanguage = body.language
+        const settings = mergeSettings(store.get(), overrides)
+        const result = await extractSubtitles({
+          url: body.url.trim(),
+          settings,
+          method: body.method ?? 'auto',
+        })
+        return { ok: true, ...result }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/translate$/,
+      handler: async ({ body }) => {
+        if (typeof body.srt !== 'string' || !body.srt.trim()) {
+          throw new AwaError('VALIDATION_ERROR', 'The "srt" field is required.', {
+            field: 'srt',
+          })
+        }
+        const settings = mergeSettings(store.get(), body.settings ?? {})
+        const result = await translateSrt({
+          srt: body.srt,
+          settings,
+          keyPool: jobs.keyPool(),
+          method: body.method ?? 'gemini',
+          model: typeof body.model === 'string' ? body.model : undefined,
+          style: body.style ?? settings.translateStyle,
+        })
+        return { ok: true, ...result }
       },
     },
     {

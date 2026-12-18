@@ -88,6 +88,7 @@ async function api(method, path, body) {
 /* ---------- tabs ---------- */
 
 const tabLoaders = {
+  subtitles: () => loadSubtitlesTab(),
   jobs: () => loadJobs(),
   keys: () => loadKeys(),
   settings: () => loadSettings(),
@@ -768,6 +769,130 @@ $('#jobDetail').addEventListener('click', async (event) => {
 })
 
 $('#refreshJobs').addEventListener('click', () => loadJobs().catch(showError))
+
+/* ---------- subtitles: extraction and translation ---------- */
+
+const downloadText = (fileName, text) => {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
+  document.body.append(anchor)
+  anchor.click()
+  anchor.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+const refreshTranslateModelOptions = () => {
+  if (!state.settings) return
+  const select = $('#translateModel')
+  if ($('#translateMethod').value === 'dsh') {
+    const model = state.settings.dshModelName ?? 'subq-savant-1.4'
+    select.innerHTML = `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`
+  } else {
+    fillTextModelSelect(select, state.settings.translateModel)
+  }
+}
+
+async function loadSubtitlesTab() {
+  if (!state.settings) await loadSettings()
+  else await ensureCatalog()
+  fillLanguageSelect($('#ytLanguage'), 'auto')
+  $('#translateStyle').value = state.settings.translateStyle ?? 'colloquial'
+  refreshTranslateModelOptions()
+}
+
+$('#extractSrt').addEventListener('click', async () => {
+  const url = $('#ytUrl').value.trim()
+  if (!url) {
+    toast('لینک ویدیو را وارد کنید', 'bad')
+    return
+  }
+  const button = $('#extractSrt')
+  button.disabled = true
+  $('#extractStatus').textContent = 'در حال استخراج…'
+  try {
+    const response = await api('POST', '/api/subtitles/extract', {
+      url,
+      method: $('#ytMethod').value,
+      language: $('#ytLanguage').value === 'auto' ? undefined : $('#ytLanguage').value,
+    })
+    $('#sourceSrt').value = response.srt
+    $('#downloadSourceSrt').disabled = false
+    $('#extractStatus').textContent = `${response.cueCount} خط · ${response.method}${response.language ? ' · ' + response.language : ''}${response.warning ? ' · ' + response.warning : ''}`
+    toast('زیرنویس استخراج شد', 'ok')
+  } catch (error) {
+    $('#extractStatus').textContent = ''
+    showError(error)
+  } finally {
+    button.disabled = false
+  }
+})
+
+$('#downloadSourceSrt').addEventListener('click', () => {
+  downloadText('source.srt', $('#sourceSrt').value)
+})
+
+$('#translateMethod').addEventListener('change', refreshTranslateModelOptions)
+
+$('#loadModels').addEventListener('click', async () => {
+  try {
+    const response = await api('GET', '/api/models?refresh=1')
+    state.catalog.textModels = response.textModels
+    refreshTranslateModelOptions()
+    toast(
+      response.warning
+        ? `مدل‌ها به‌روز شد (${response.source}): ${response.warning}`
+        : `${response.textModels.length} مدل متنی آماده است`,
+      response.warning ? 'bad' : 'ok',
+    )
+  } catch (error) {
+    showError(error)
+  }
+})
+
+$('#translateSrt').addEventListener('click', async () => {
+  const srt = $('#sourceSrt').value
+  if (!srt.trim()) {
+    toast('اول زیرنویس را استخراج یا وارد کنید', 'bad')
+    return
+  }
+  const button = $('#translateSrt')
+  button.disabled = true
+  $('#translateStatus').textContent = 'در حال ترجمه…'
+  try {
+    const response = await api('POST', '/api/translate', {
+      srt,
+      method: $('#translateMethod').value,
+      model: $('#translateModel').value || undefined,
+      style: $('#translateStyle').value,
+    })
+    $('#persianSrt').value = response.srt
+    $('#downloadPersianSrt').disabled = false
+    $('#translateStatus').textContent = `${response.cueCount} خط · ${response.model} · ${response.batchCount} درخواست`
+    toast('ترجمه آماده شد', 'ok')
+  } catch (error) {
+    $('#translateStatus').textContent = ''
+    showError(error)
+  } finally {
+    button.disabled = false
+  }
+})
+
+$('#downloadPersianSrt').addEventListener('click', () => {
+  downloadText('persian.srt', $('#persianSrt').value)
+})
+
+$('#sendToTts').addEventListener('click', () => {
+  const srt = $('#persianSrt').value
+  if (!srt.trim()) {
+    toast('اول ترجمه را بسازید', 'bad')
+    return
+  }
+  $('#srtText').value = srt
+  switchTab('create')
+  toast('زیرنویس فارسی به فرم تولید صوت منتقل شد', 'ok')
+})
 
 /* ---------- polling ---------- */
 

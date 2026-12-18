@@ -145,6 +145,8 @@ Success bodies contain `"ok": true`. Failures return:
 - `tones`: 7 reading-tone entries (`none` plus six presets)
 - `emotions`: 26 tagger emotions with Persian labels
 - `textModels`: default text models for emotion tagging
+- `translateStyles`: `colloquial` and `formal` Persian
+- `extractionMethods`: `auto`, `transcript`, `yt-dlp`
 
 `GET /api/models` discovers the real model list with the configured keys,
 caches it for one hour and falls back to the static catalog:
@@ -308,6 +310,72 @@ Returns inline `audio/wav`. `text` defaults to a short Persian sample and is
 capped at 300 characters. This consumes TTS quota like a normal request; in
 `mock` mode it returns the synthetic tone.
 
+### 4.8 Subtitle extraction and translation
+
+Extract SRT from a YouTube URL:
+
+```bash
+curl -s -X POST $BASE/api/subtitles/extract -H 'content-type: application/json' \
+  -d '{"url":"https://youtu.be/VIDEO_ID","method":"auto","language":"ar"}' | jq
+```
+
+```json
+{
+  "ok": true,
+  "method": "youtube-transcript-api",
+  "videoId": "x9heroXARm4",
+  "language": "Arabic (auto-generated)",
+  "languageCode": "ar",
+  "generated": true,
+  "available": [{ "language": "Arabic (auto-generated)", "code": "ar", "generated": true }],
+  "warning": null,
+  "cueCount": 3,
+  "durationSeconds": 26.8,
+  "srt": "1\n00:00:00,000 --> 00:00:10,240\n..."
+}
+```
+
+- `url` is required: a full YouTube URL, Shorts URL, youtu.be link or an
+  11-character video id.
+- `method`: `auto` (default), `transcript`, or `yt-dlp`.
+- `language`: preferred subtitle language; omit or `auto` to keep the video's
+  original language.
+- Needs a Python interpreter with `youtube-transcript-api` and `yt-dlp`
+  (`pythonBin`; auto-detected from the Persian-dubbing venv when present).
+- `auto` tries the transcript API first, then yt-dlp, and reports the fallback
+  in `warning` / `fallbackFrom`.
+- Overlapping auto-captions are merged into sequential cues capped at about
+  12 s / 300 characters, so the result is safe for TTS.
+
+Translate an SRT to Persian while keeping every cue timestamp:
+
+```bash
+curl -s -X POST $BASE/api/translate -H 'content-type: application/json' \
+  -d "{\"srt\": $(jq -Rs . source.srt), \"method\": \"gemini\", \"style\": \"colloquial\"}" \
+  | jq -r '.srt' > persian.srt
+```
+
+```json
+{
+  "ok": true,
+  "method": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "style": "colloquial",
+  "batchCount": 1,
+  "cueCount": 3,
+  "srt": "1\n00:00:00,000 --> 00:00:10,240\n..."
+}
+```
+
+- `method: "gemini"` uses the rotating project keys and `translateModel`.
+- `method: "dsh"` uses an OpenAI-compatible endpoint (`dshModelBaseUrl`,
+  `dshModelName`) with the key from the environment variable named by
+  `dshApiKeyEnv`.
+- `style`: `colloquial` (default) or `formal`.
+- `model` overrides the selected model for this call.
+- Invalid or incomplete model output fails with `TRANSLATION_ERROR`; missing
+  cue indexes are listed in `details.missing`.
+
 ---
 
 ## 5. Settings reference
@@ -327,6 +395,15 @@ All settings are mutable at runtime through `PATCH /api/settings`.
 | `emotionBatchSize` | integer | `120` | 20–400 | Cues per tagging request |
 | `emotionIntensity` | integer | `3` | 1–5 | Tagger expressiveness |
 | `minStyleChunkSeconds` | number | `5` | 0–60 | Shortest style-driven chunk |
+| `pythonBin` | string | `""` | path | Python with youtube-transcript-api and yt-dlp; auto-detected when empty |
+| `subtitleLanguage` | string | `auto` | code or comma list | Preferred source subtitle language |
+| `extractionTimeoutSeconds` | integer | `120` | 10–600 | Timeout for one extraction command |
+| `translateModel` | string | `gemini-3.5-flash-lite` | non-empty | Gemini text model for translation |
+| `translateStyle` | enum | `colloquial` | colloquial/formal | Persian translation voice |
+| `translateBatchChars` | integer | `2500` | 500–8000 | Characters per translation request |
+| `dshModelBaseUrl` | string | `https://api.subq.ai/v1` | URL or empty | Endpoint for the "DSH model" translation method |
+| `dshModelName` | string | `subq-savant-1.4` | non-empty | Model id for that endpoint |
+| `dshApiKeyEnv` | string | `SUBQ_API_KEY` | non-empty | Environment variable holding its key |
 | `apiBase` | URL | Gemini v1beta | http(s) | REST base for proxies/tests |
 | `targetChunkSeconds` | number | `240` | 10–480 | Soft chunk length |
 | `maxChunkChars` | integer | `6000` | 200–8000 | Hard text cap per request |
@@ -508,6 +585,12 @@ awa srt chunk --file subs.srt --setting targetChunkSeconds=60
 | `QUOTA_EXHAUSTED` | 429 | Every key cooling/exhausted | Wait, add keys, reset keys |
 | `GEMINI_HTTP_ERROR` | 502 | Gemini rejected the request (model/voice/format) | Read `details.status` / `details.message` |
 | `EMOTION_TAGGER_ERROR` | 502 | Tagger output was not usable JSON | Retry, change `emotionModel`, disable `autoEmotion` |
+| `YOUTUBE_EXTRACTION_FAILED` | 502 | Subtitle command failed or recovered no text | Read `details.stderr`; check the URL and Python packages |
+| `PYTHON_NOT_FOUND` | 503 | The Python interpreter does not exist | Set `pythonBin` |
+| `EXTRACTION_TIMEOUT` | 504 | Extraction exceeded its timeout | Raise `extractionTimeoutSeconds` |
+| `TRANSLATION_ERROR` | 502 | The model returned malformed or incomplete translation JSON | Retry or change the model |
+| `DSH_MODEL_NOT_CONFIGURED` | 400 | Base URL empty or key env var unset | Set `dshModelBaseUrl` / export the key |
+| `DSH_MODEL_ERROR` | 502 | The DSH-model endpoint failed | Read `details.status` / `details.message` |
 | `PROVIDER_UNAVAILABLE` | 503 | Network/5xx/high demand from Gemini | Retry later |
 | `REQUEST_TIMEOUT` | 504 | No answer within `requestTimeoutSeconds` | Raise the timeout or retry |
 | `INTERNAL_ERROR` | 500 | Unexpected server bug | Report with `requestId` |
@@ -551,6 +634,13 @@ These appear in `GET /api/jobs/{id}/errors` and may coexist with
 | Output shorter than the video | The last subtitle ends early | Expected: output covers the last cue |
 | Duplicate key rejected | Same key added twice | Use the existing entry or reset it |
 | MP3 output unavailable | `@breezystack/lamejs` not installed | `npm install` in the project |
+| YouTube returns 403 | This IP is rate-limited/blocked by YouTube | Retry later, use another network, or configure a proxy; `yt-dlp` may still work |
+| `PYTHON_NOT_FOUND` | No interpreter or wrong `pythonBin` | Point it at a venv with youtube-transcript-api and yt-dlp |
+| Extraction returns no cues | Video has no captions in that language | Try `language: "auto"`, another code, or `method: "yt-dlp"` |
+| `EXTRACTION_TIMEOUT` | Slow network or huge subtitle list | Raise `extractionTimeoutSeconds` |
+| Translation `missing` cues | Model skipped indexes in a large batch | Lower `translateBatchChars` and retry |
+| `DSH_MODEL_NOT_CONFIGURED` | Endpoint URL empty or key env unset | Set both, or use `method: "gemini"` |
+| Console tab list overflows on a phone | Old build | Update; tabs scroll horizontally in current CSS |
 
 ---
 

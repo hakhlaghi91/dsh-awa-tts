@@ -28,6 +28,24 @@ export const DEFAULT_SETTINGS = Object.freeze({
   emotionIntensity: 3,
   /** Do not start a style-driven chunk shorter than this. */
   minStyleChunkSeconds: 5,
+  /** Python interpreter that provides youtube-transcript-api and yt-dlp. */
+  pythonBin: '',
+  /** Preferred subtitle language for extraction; auto picks the original. */
+  subtitleLanguage: 'auto',
+  /** Timeout for one subtitle extraction command. */
+  extractionTimeoutSeconds: 120,
+  /** Gemini text model used for SRT translation. */
+  translateModel: 'gemini-3.5-flash-lite',
+  /** Translation voice: colloquial or formal Persian. */
+  translateStyle: 'colloquial',
+  /** Cues are grouped up to this many characters per translation request. */
+  translateBatchChars: 2500,
+  /** OpenAI-compatible endpoint for the "same model as DSH" method. */
+  dshModelBaseUrl: 'https://api.subq.ai/v1',
+  /** Model id sent to that endpoint. */
+  dshModelName: 'subq-savant-1.4',
+  /** Environment variable holding that endpoint's API key. */
+  dshApiKeyEnv: 'SUBQ_API_KEY',
   /** REST base URL; overridable for proxies and tests. */
   apiBase: 'https://generativelanguage.googleapis.com/v1beta',
   /** Soft target for the estimated spoken duration of one TTS request. */
@@ -74,6 +92,15 @@ const RULES = {
   emotionBatchSize: { type: 'number', min: 20, max: 400, integer: true },
   emotionIntensity: { type: 'number', min: 1, max: 5, integer: true },
   minStyleChunkSeconds: { type: 'number', min: 0, max: 60 },
+  pythonBin: { type: 'string', maxLength: 500 },
+  subtitleLanguage: { type: 'string', maxLength: 50 },
+  extractionTimeoutSeconds: { type: 'number', min: 10, max: 600, integer: true },
+  translateModel: { type: 'string', minLength: 1, maxLength: 200 },
+  translateStyle: { type: 'string', values: ['colloquial', 'formal'] },
+  translateBatchChars: { type: 'number', min: 500, max: 8000, integer: true },
+  dshModelBaseUrl: { type: 'string', maxLength: 300 },
+  dshModelName: { type: 'string', minLength: 1, maxLength: 200 },
+  dshApiKeyEnv: { type: 'string', minLength: 1, maxLength: 100 },
   apiBase: { type: 'url' },
   targetChunkSeconds: { type: 'number', min: 10, max: 480 },
   maxChunkChars: { type: 'number', min: 200, max: 8000, integer: true },
