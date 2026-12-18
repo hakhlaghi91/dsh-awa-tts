@@ -380,9 +380,9 @@
 
         <nav class="tool-tabs" id="videoToolTabs">
           <button data-tool="media" class="active" type="button">مدیا</button>
-          <button data-tool="text" type="button">متن</button>
-          <button data-tool="effects" type="button">افکت</button>
           <button data-tool="audio" type="button">صدا</button>
+          <button data-tool="effects" type="button">افکت</button>
+          <button data-tool="text" type="button">متن</button>
           <button data-tool="export" type="button">خروجی</button>
           <button data-tool="history" type="button">تاریخچه</button>
         </nav>
@@ -429,6 +429,65 @@
           </div>
         </div>
 
+        <div class="tool-panel" data-panel="audio">
+          <div class="card">
+            <h2>صدا و دوبله</h2>
+            <div class="row">
+              <button id="generateAudio" class="btn primary" type="button">ساخت صدا از زیرنویس با آوا</button>
+              <label class="field grow">
+                <span>یا فایل صوتی آماده</span>
+                <input id="videoAudioFile" type="file" accept="audio/*" />
+              </label>
+            </div>
+            <audio id="generatedAudio" class="hidden" controls></audio>
+            <div class="progress hidden" id="audioProgress"><div></div></div>
+            <p id="audioStatus" class="muted small"></p>
+          </div>
+          <div class="card">
+            <h2>میکس صدا</h2>
+            <div class="row">
+              <label class="field small">
+                <span>حجم صدای اصلی (٪) · ۰ = قطع</span>
+                <input id="originalVolume" type="number" min="0" max="100" step="5" value="0" />
+              </label>
+              <label class="field small">
+                <span>جابه‌جایی دوبله (ثانیه)</span>
+                <input id="audioStart" type="number" step="0.1" value="0" />
+              </label>
+              <button id="normalizeLoudness" class="btn ghost" type="button">نرمال‌سازی بلندی صدا</button>
+            </div>
+            <p id="mixStatus" class="muted small"></p>
+          </div>
+        </div>
+
+        <div class="tool-panel" data-panel="effects">
+          <div class="card">
+            <h2>افکت و فیلتر</h2>
+            <div class="row">
+              <label class="field grow">
+                <span>افکت صحنه</span>
+                <select id="effectSlug"></select>
+              </label>
+              <button id="addEffect" class="btn" type="button">افزودن</button>
+            </div>
+            <div class="row">
+              <label class="field grow">
+                <span>فیلتر رنگ</span>
+                <select id="filterSlug"></select>
+              </label>
+              <button id="addFilter" class="btn" type="button">افزودن</button>
+            </div>
+            <div class="row">
+              <label class="field grow">
+                <span>افکت صوتی</span>
+                <select id="sfxSlug"></select>
+              </label>
+              <button id="addSfx" class="btn" type="button">افزودن</button>
+            </div>
+            <p id="effectsStatus" class="muted small"></p>
+          </div>
+        </div>
+
         <div class="tool-panel" data-panel="text">
           <div class="card">
             <h2>زیرنویس</h2>
@@ -467,65 +526,6 @@
               </label>
               <button id="addTextAtPlayhead" class="btn primary" type="button">افزودن در محل پخش</button>
             </div>
-          </div>
-        </div>
-
-        <div class="tool-panel" data-panel="effects">
-          <div class="card">
-            <h2>افکت و فیلتر</h2>
-            <div class="row">
-              <label class="field grow">
-                <span>افکت صحنه</span>
-                <select id="effectSlug"></select>
-              </label>
-              <button id="addEffect" class="btn" type="button">افزودن</button>
-            </div>
-            <div class="row">
-              <label class="field grow">
-                <span>فیلتر رنگ</span>
-                <select id="filterSlug"></select>
-              </label>
-              <button id="addFilter" class="btn" type="button">افزودن</button>
-            </div>
-            <div class="row">
-              <label class="field grow">
-                <span>افکت صوتی</span>
-                <select id="sfxSlug"></select>
-              </label>
-              <button id="addSfx" class="btn" type="button">افزودن</button>
-            </div>
-            <p id="effectsStatus" class="muted small"></p>
-          </div>
-        </div>
-
-        <div class="tool-panel" data-panel="audio">
-          <div class="card">
-            <h2>صدا و دوبله</h2>
-            <div class="row">
-              <button id="generateAudio" class="btn primary" type="button">ساخت صدا از زیرنویس با آوا</button>
-              <label class="field grow">
-                <span>یا فایل صوتی آماده</span>
-                <input id="videoAudioFile" type="file" accept="audio/*" />
-              </label>
-            </div>
-            <audio id="generatedAudio" class="hidden" controls></audio>
-            <div class="progress hidden" id="audioProgress"><div></div></div>
-            <p id="audioStatus" class="muted small"></p>
-          </div>
-          <div class="card">
-            <h2>میکس صدا</h2>
-            <div class="row">
-              <label class="field small">
-                <span>حجم صدای اصلی (٪) · ۰ = قطع</span>
-                <input id="originalVolume" type="number" min="0" max="100" step="5" value="0" />
-              </label>
-              <label class="field small">
-                <span>جابه‌جایی دوبله (ثانیه)</span>
-                <input id="audioStart" type="number" step="0.1" value="0" />
-              </label>
-              <button id="normalizeLoudness" class="btn ghost" type="button">نرمال‌سازی بلندی صدا</button>
-            </div>
-            <p id="mixStatus" class="muted small"></p>
           </div>
         </div>
 
