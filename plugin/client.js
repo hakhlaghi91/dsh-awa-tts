@@ -1,5 +1,5 @@
 /**
- * Browser half of @local/awa-server.
+ * Browser half of dsh-awa-tts.
  *
  * Registers the settings card for this bundle's Host row in the Plugins
  * page's `plugins.row.config` slot, under the row key
