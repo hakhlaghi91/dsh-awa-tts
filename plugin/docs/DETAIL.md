@@ -11,6 +11,10 @@ self-contained.
   it when the bundle is disabled or DSH exits.
 - Serves the settings card at `/awa/api` for the row's configuration page in
   **Plugins**.
+- Resolves the provider API keys referenced by the DSH profile through the Host's
+  credentials service and passes them to the server process, so the "DSH model"
+  translation method can use any configured provider. Only key *names* are logged.
+  Override the list with `AWA_DSH_KEY_NAMES` (comma-separated environment names).
 - Registers the `awa_server` agent tool with `status`, `start`, `stop`,
   `restart` and `logs` actions, so agents can manage it too.
 - Detects a server that was started outside the plugin and reports it as

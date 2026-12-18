@@ -63,6 +63,42 @@ export function apply(ctx) {
     logs: [],
     lastExit: null,
   }
+  /** Credentials service, when the profile provides one. */
+  let credentials = null
+  ctx.inject(['credentials'], (child) => {
+    credentials = child.credentials
+  })
+
+  const PROVIDER_KEY_NAMES = () =>
+    String(
+      process.env.AWA_DSH_KEY_NAMES ??
+        'SUBQ_API_KEY,GOOGLE_API_KEY,ZENPROXY_API_KEY,ROUTER_API_KEY,COARENA_API_KEY,TARKH_API_KEY,GEMINI_API_KEY',
+    )
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean)
+
+  /**
+   * Copy provider keys from DSH's credential store into the child environment.
+   * Only names are logged; values are never returned by the plugin API.
+   */
+  const shareProviderCredentials = async (env) => {
+    if (!credentials) return []
+    const shared = []
+    for (const name of PROVIDER_KEY_NAMES()) {
+      if (env[name]) continue
+      try {
+        const resolved = await credentials.resolve(name)
+        if (resolved?.value) {
+          env[name] = resolved.value
+          shared.push(name)
+        }
+      } catch {
+        // Not configured or not a valid reference: leave it unset.
+      }
+    }
+    return shared
+  }
 
   const pushLog = (line) => {
     state.logs.push({
@@ -128,6 +164,11 @@ export function apply(ctx) {
     if (!existsSync(entry)) {
       throw new Error(`awa-tts was not found at ${project} (missing bin/awa.js)`)
     }
+    const env = { ...process.env }
+    const shared = await shareProviderCredentials(env)
+    if (shared.length > 0) {
+      pushLog(`provider credentials shared with the server: ${shared.join(', ')}`)
+    }
     const child = spawn(
       process.execPath,
       [
@@ -142,7 +183,7 @@ export function apply(ctx) {
       ],
       {
         cwd: project,
-        env: { ...process.env },
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )

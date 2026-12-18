@@ -34,9 +34,19 @@ export function youtubeVideoId(input) {
   })
 }
 
+/** Provider credentials stay out of helper processes. */
+const SECRET_ENV = /(?:^|_)(?:API_KEY|KEY|TOKEN|SECRET|PASSWORD)$/i
+const helperEnvironment = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !SECRET_ENV.test(name)),
+  )
+
 const run = (command, args, { input, timeoutMs = 120000, signal } = {}) =>
   new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(command, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: helperEnvironment(),
+    })
     let stdout = ''
     let stderr = ''
     let settled = false

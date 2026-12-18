@@ -213,7 +213,6 @@ const translateGroupWithDshModel = async ({
       },
       body: JSON.stringify({
         model: effectiveModel,
-        temperature: 0.3,
         messages: [{ role: 'user', content: buildPrompt(cues, style) }],
       }),
       signal: controller.signal,

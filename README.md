@@ -65,7 +65,9 @@ curl -s http://127.0.0.1:8899/api/keys | jq
 
 - starts it when the bundle is enabled and stops it when disabled,
 - adds a settings card in **Plugins** with status, logs and start/stop/restart,
-- registers the `awa_server` agent tool for every session.
+- registers the `awa_server` agent tool for every session,
+- passes the provider keys configured in DSH to the server (names only are logged),
+  so the "DSH model" translation method can use any provider in the profile.
 
 Reinstall after deletion (the plugin resolves the server from its parent directory):
 
