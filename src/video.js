@@ -11,7 +11,7 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -31,25 +31,64 @@ export const MEDIA_UPLOAD_LIMIT = 4 * 1024 * 1024 * 1024
 /** Draft commands the API lets a caller run. */
 const DRAFT_COMMANDS = new Set([
   'add-audio',
+  'add-effect',
+  'add-filter',
+  'add-sfx',
   'add-text',
   'add-video',
   'audio-fade',
+  'bg-blur',
+  'chroma',
+  'crop',
+  'duplicate',
+  'export-ass',
   'export-srt',
+  'export-timeline',
+  'image-anim',
   'import-srt',
   'info',
+  'keyframe',
   'lint',
+  'mask',
   'materials',
+  'matting',
+  'mix-mode',
+  'opacity',
+  'prune',
   'remove',
+  'restyle',
   'segment',
   'segments',
   'set-text',
   'shift',
+  'shift-all',
   'speed',
+  'text-anim',
+  'text-ranges',
   'text-style',
   'timeline',
   'tracks',
+  'transition',
   'trim',
   'volume',
+])
+
+/** Enum categories capcut-cli can list, used by the editor dropdowns. */
+const ENUM_CATEGORIES = new Set([
+  'audio-effects',
+  'bubbles',
+  'character-effects',
+  'filters',
+  'fonts',
+  'image-combos',
+  'image-intros',
+  'image-outros',
+  'masks',
+  'scene-effects',
+  'text-intros',
+  'text-loop-anims',
+  'text-outros',
+  'transitions',
 ])
 
 const nowIso = () => new Date().toISOString()
@@ -578,7 +617,34 @@ export function videoRoutes({ videoStore }) {
         }
         const file = `${kind}${ext}`
         const target = join(videoStore.dir(project.id), 'media', file)
-        const bytes = await saveUpload(request, target)
+        // The upload lands in a temp file first: a rejected file must never
+        // replace the working media already stored for this project.
+        const incoming = join(
+          videoStore.dir(project.id),
+          'media',
+          `.incoming-${kind}-${randomUUID().slice(0, 8)}${ext}`,
+        )
+        const bytes = await saveUpload(request, incoming)
+
+        // Media is probed before it is accepted: a truncated or empty file would
+        // otherwise only fail much later inside capcut-cli or ffmpeg.
+        const probe = await ffprobeJson(incoming).catch(() => null)
+        const wanted = kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : null
+        const stream = wanted
+          ? (probe?.streams ?? []).find((item) => item.codec_type === wanted)
+          : null
+        const duration = Number(probe?.format?.duration ?? 0) || 0
+        if (wanted && (!stream || duration <= 0)) {
+          await rm(incoming, { force: true })
+          throw new AwaError(
+            'VALIDATION_ERROR',
+            `The ${kind} file is not readable${bytes < 1024 ? ' (it looks empty or truncated)' : ''}.`,
+            { field: 'file', bytes },
+          )
+        }
+        await rm(target, { force: true })
+        await rename(incoming, target)
+
         for (const [otherKind, media] of Object.entries(project.media ?? {})) {
           if (otherKind !== kind && media?.file && media.file.startsWith(`${kind}.`)) {
             await rm(join(videoStore.dir(project.id), 'media', media.file), { force: true })
@@ -589,19 +655,14 @@ export function videoRoutes({ videoStore }) {
           originalName: original,
           bytes,
           uploadedAt: nowIso(),
-        }
-        if (kind === 'video') {
-          ffprobeJson(target)
-            .then((probe) => {
-              const stream = (probe.streams ?? []).find((item) => item.codec_type === 'video')
-              const audio = (probe.streams ?? []).find((item) => item.codec_type === 'audio')
-              project.media.video.duration = Number(probe.format?.duration ?? 0) || null
-              project.media.video.width = stream?.width ?? null
-              project.media.video.height = stream?.height ?? null
-              project.media.video.hasAudio = Boolean(audio)
-              return videoStore.save(project)
-            })
-            .catch(() => {})
+          duration: duration || null,
+          ...(kind === 'video'
+            ? {
+                width: stream?.width ?? null,
+                height: stream?.height ?? null,
+                hasAudio: Boolean((probe?.streams ?? []).find((item) => item.codec_type === 'audio')),
+              }
+            : {}),
         }
         await videoStore.save(project)
         return { ok: true, project: projectSummary(project) }
@@ -744,37 +805,84 @@ export function videoRoutes({ videoStore }) {
         const steps = []
         const capcut = (args) => runCapcut(args, { cwd: dir })
 
-        let draftPath = project.draft?.path ?? null
-        if (!draftPath) {
-          const created = await capcut(['init', draftName, '--drafts', draftsDir])
-          draftPath = created.draft_path ?? join(draftsDir, draftName)
-          steps.push({ command: 'init', path: draftPath })
+        // Rebuilding is only needed when the inputs changed; otherwise the
+        // existing draft (with any timeline edits) is kept as it is.
+        // 0 mutes the original audio completely, 1 leaves it untouched; the Awa
+        // dub is a separate track, so both can be mixed at any level.
+        const originalVolume =
+          body.originalVolume === undefined || body.originalVolume === null
+            ? body.muteOriginal
+              ? 0
+              : null
+            : Math.min(1, Math.max(0, Number(body.originalVolume) || 0))
+        const signature = JSON.stringify({
+          video: videoFile ? `${project.media.video.file}:${project.media.video.bytes}` : null,
+          audio: audioFile ? `${project.media.audio.file}:${project.media.audio.bytes}` : null,
+          subtitles:
+            subtitleFile && body.subtitles !== false
+              ? `${project.media.subtitles.file}:${project.media.subtitles.bytes}`
+              : null,
+          originalVolume,
+          audioStart: Number(body.audioStart ?? 0) || 0,
+        })
+        const expectedPath = join(draftsDir, draftName)
+        if (project.draft?.signature === signature) {
+          const exists = await stat(project.draft.path).catch(() => null)
+          if (exists) {
+            return { ok: true, reused: true, draft: project.draft }
+          }
         }
+        for (const stale of new Set([project.draft?.path, expectedPath].filter(Boolean))) {
+          await rm(stale, { recursive: true, force: true })
+        }
+        const created = await capcut(['init', draftName, '--drafts', draftsDir])
+        const draftPath = created.draft_path ?? expectedPath
+        steps.push({ command: 'init', path: draftPath })
 
         if (videoFile) {
-          const added = await capcut(['add-video', draftPath, videoFile, '0'])
+          const videoDuration = Number(project.media.video?.duration ?? 0)
+          const added = await capcut(
+            ['add-video', draftPath, videoFile, '0', ...(videoDuration > 0 ? [String(videoDuration)] : [])],
+          )
           steps.push({ command: 'add-video', id: added.segment_id ?? added.id ?? null })
         }
         if (audioFile) {
           const start = Number(body.audioStart ?? 0) || 0
-          const added = await capcut(['add-audio', draftPath, audioFile, String(start)])
+          // Older projects may hold an audio file saved before uploads were
+          // validated, so its duration is checked again here.
+          let audioDuration = Number(project.media.audio?.duration ?? 0)
+          if (!(audioDuration > 0)) {
+            const probe = await ffprobeJson(audioFile).catch(() => null)
+            audioDuration = Number(probe?.format?.duration ?? 0) || 0
+            if (audioDuration > 0) project.media.audio.duration = audioDuration
+          }
+          if (!(audioDuration > 0)) {
+            throw new AwaError(
+              'VALIDATION_ERROR',
+              'The stored audio file is not readable; generate or upload it again.',
+              { field: 'audio' },
+            )
+          }
+          const added = await capcut(
+            ['add-audio', draftPath, audioFile, String(start), ...(audioDuration > 0 ? [String(audioDuration)] : [])],
+          )
           steps.push({ command: 'add-audio', id: added.segment_id ?? added.id ?? null })
         }
         if (subtitleFile && body.subtitles !== false) {
           const added = await capcut(['import-srt', draftPath, subtitleFile])
           steps.push({ command: 'import-srt', id: added.segment_id ?? added.id ?? null })
         }
-        if (body.muteOriginal && videoFile) {
+        if (originalVolume !== null && videoFile) {
           const segments = await capcut(['segments', draftPath, '--track', 'video'])
           const rows = Array.isArray(segments) ? segments : (segments.segments ?? [])
           for (const row of rows) {
             const id = row.id ?? row.segment_id
-            if (!id) continue
-            await capcut(['volume', draftPath, id, '0'])
-            steps.push({ command: 'volume', id, level: 0 })
+            if (!id || row.type !== 'video') continue
+            await capcut(['volume', draftPath, id, String(originalVolume)])
+            steps.push({ command: 'volume', id, level: originalVolume })
           }
         }
-        project.draft = { path: draftPath, name: draftName, builtAt: nowIso(), steps }
+        project.draft = { path: draftPath, name: draftName, signature, builtAt: nowIso(), steps }
         await videoStore.save(project)
         return { ok: true, draft: project.draft }
       },
@@ -792,6 +900,30 @@ export function videoRoutes({ videoStore }) {
           runCapcut(['segments', project.draft.path], { cwd }),
         ])
         return { ok: true, draft: project.draft, info, tracks, segments }
+      },
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/video\/enums\/([a-z-]+)$/,
+      handler: async ({ params }) => {
+        const category = params[0]
+        if (!ENUM_CATEGORIES.has(category)) {
+          throw new AwaError('VALIDATION_ERROR', `Unknown enum category "${category}".`, {
+            allowed: [...ENUM_CATEGORIES].sort(),
+          })
+        }
+        const result = await runCapcut(['enums', `--${category}`], { cwd: videoStore.root })
+        const rows = Array.isArray(result) ? result : (result.enums ?? [])
+        return {
+          ok: true,
+          category,
+          count: rows.length,
+          items: rows.map((row) => ({
+            slug: row.slug,
+            name: row.name ?? row.member ?? row.slug,
+            ...(row.default_duration ? { defaultDuration: row.default_duration } : {}),
+          })),
+        }
       },
     },
     {

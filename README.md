@@ -92,6 +92,11 @@ The server ships a small RTL Persian console at `/` with no build step:
 - **زیرنویس** — extract SRT from a YouTube URL (youtube-transcript-api or
   yt-dlp), translate it to colloquial/formal Persian with Gemini or the DSH
   model, download both SRTs, or send the result to the TTS form.
+- **ویرایش ویدیو** — mobile-first editor: import a video (upload or YouTube with
+  a quality picker), store/translate subtitles, generate the Awa dub, build a
+  CapCut draft, adjust the timeline (speed, volume, opacity, trim, shift,
+  transitions, masks, text styles) and render an MP4 in the browser with
+  WebCodecs (burned-in Persian captions, optional custom font).
 - **کارها** — live progress, structured errors, logs, detected emotions, audio
   player/download, cancel and delete.
 - **کلیدها** — add/remove/reset Gemini keys with masked display and health.
@@ -131,6 +136,20 @@ desired.)
 | POST | `/api/subtitles/extract` | Extract SRT from a YouTube URL (transcript API or yt-dlp) |
 | POST | `/api/translate` | Translate SRT to Persian, keeping cue timings |
 | GET | `/api/dsh/providers` | Providers and models configured in the DSH profile |
+| GET | `/api/video/system` | Toolchain (ffmpeg, ffprobe, yt-dlp, capcut-cli) and upload limits |
+| GET/POST | `/api/video/projects` | List / create video projects |
+| GET/DELETE | `/api/video/projects/{id}` | Read / delete one project |
+| POST/GET | `/api/video/projects/{id}/media/{kind}` | Upload (raw body) / stream media with Range (`video`, `audio`, `subtitles`) |
+| POST | `/api/video/projects/{id}/subtitles` | Store subtitle text |
+| POST | `/api/video/youtube/formats` | Available download qualities for a YouTube URL |
+| GET/POST/DELETE | `/api/video/youtube/cookies` | Status / store / remove the yt-dlp cookie file |
+| POST | `/api/video/projects/{id}/youtube` | Download a YouTube video (quality id) as a task |
+| GET | `/api/video/tasks/{id}` | Background task status and log |
+| POST/GET | `/api/video/projects/{id}/draft` | Build or reuse the CapCut draft / read its timeline |
+| POST | `/api/video/projects/{id}/draft/command` | Run one whitelisted capcut-cli command |
+| GET | `/api/video/enums/{category}` | capcut-cli enum slugs (transitions, masks, fonts, ...) |
+| POST | `/api/video/projects/{id}/render` | Mux browser-encoded H.264 with the project audio |
+| GET | `/api/video/projects/{id}/renders/{file}` | Download a rendered MP4 |
 
 Success bodies contain `ok: true`; failures return
 `{ok: false, requestId, error: {code, message, details}}` with an HTTP status
@@ -266,7 +285,7 @@ awa srt chunk --file subtitles.srt
 
 ```
 bin/awa.js        CLI (serve + HTTP client commands)
-public/           web console (index.html, app.js, style.css)
+public/           web console (index.html, app.js, video.js, style.css)
 docs/             agent guide
 src/server.js     zero-dependency JSON HTTP API + static console
 src/settings.js   settings schema/validation + key storage
@@ -285,6 +304,7 @@ src/srt.js        SubRip parser/serializer
 src/chunker.js    cue grouping and duration estimates
 src/audio.js      WAV codec, resampling, WSOLA, mixing timeline
 src/jobs.js       queue, pipeline, errors, logs, persistence
+src/video.js      video projects: media upload/probe, YouTube import, CapCut draft, render mux
 src/openapi.js    API contract
 ```
 
@@ -307,6 +327,19 @@ Runtime state lives under `--data-dir` (`settings.json`, `keys.json`,
 - Emotion tagging costs one text-model request per `emotionBatchSize` cues and one
   extra TTS request per style change. Disable `autoEmotion` or raise
   `minStyleChunkSeconds` to save quota.
+- The video editor renders in the browser, not on the server: WebCodecs encodes
+  H.264 from a canvas and the server only muxes it with the audio
+  (`-c:v copy`). Browsers without WebCodecs fall back to nothing, and the
+  in-browser pass is best-effort: playback capture can present too few frames,
+  in which case the exact per-frame seek pass runs instead (slower).
+- Burned-in captions require re-encoding the whole video. Soft subtitle tracks
+  in the MP4 are not written by the mux step yet.
+- YouTube needs a JS runtime for the player challenge (yt-dlp uses Node here)
+  and often a `cookies.txt`; both are handled, but stale cookies fail again.
+- CapCut drafts made here are desktop-format drafts. They open in the desktop
+  editor; the Android app has no draft import, so media must be imported there.
+- Demucs-style vocal/music separation is not included; capcut-cli has no source
+  separation command.
 
 ## Tests
 
@@ -315,5 +348,7 @@ node --test test/
 ```
 
 Covers SRT parsing, chunking, key rotation/error mapping, WSOLA pitch
-preservation, WAV round-trip, timeline mixing and the full HTTP API against the
-mock provider.
+preservation, WAV round-trip, timeline mixing, the full HTTP API against the
+mock provider, and the video project API (media upload with Range streaming,
+CapCut draft building, the original-audio volume, H.264 muxing and YouTube
+cookie storage).

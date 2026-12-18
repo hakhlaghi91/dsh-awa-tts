@@ -8,6 +8,9 @@ const videoState = {
   cues: [],
   srt: '',
   segments: [],
+  selectedSegmentId: null,
+  enums: { transitions: null, masks: null, 'text-intros': null },
+  captionFont: null,
   renderAbort: false,
   rendering: false,
   taskTimer: null,
@@ -374,7 +377,10 @@ async function generateAudio() {
   vSetProgress('#audioProgress', 0.05)
   vSet('#audioStatus', 'در حال ساخت کار در آوا…')
   try {
-    const created = await api('POST', '/api/jobs', { srt, name: `${videoState.project.name} · دوبله` })
+    const created = await api('POST', '/api/jobs', {
+      srt,
+      name: `${videoState.project.name} · دوبله`,
+    })
     const jobId = created.job?.id
     if (!jobId) throw new Error('شناسهٔ کار برنگشت')
     let job = null
@@ -388,11 +394,22 @@ async function generateAudio() {
       if (['succeeded', 'failed', 'cancelled'].includes(job.status)) break
     }
     if (job.status !== 'succeeded') throw new Error(job.error?.message ?? `کار ${job.status} شد`)
-    const blob = await fetch(`/api/jobs/${jobId}/audio`).then((response) => response.blob())
+    const audioResponse = await fetch(`/api/jobs/${jobId}/audio`)
+    if (!audioResponse.ok) {
+      const detail = await audioResponse.text().catch(() => '')
+      throw new Error(`دریافت صدا ناموفق بود (HTTP ${audioResponse.status}): ${detail.slice(0, 200)}`)
+    }
+    const blob = await audioResponse.blob()
+    if (blob.size < 1024) {
+      throw new Error('صدای تولیدشده خالی است؛ یک‌بار دیگر تلاش کن.')
+    }
     const extension = (job.output?.format ?? 'wav') === 'mp3' ? 'mp3' : 'wav'
     const file = new File([blob], `dub.${extension}`, { type: blob.type || 'audio/wav' })
     await uploadMedia('audio', file, { progress: '#audioProgress', status: '#audioStatus' })
-    vSet('#audioStatus', `صدای دوبله آماده شد (${formatSize(blob.size)})`)
+    const player = $v('#generatedAudio')
+    player.src = `${videoState.project.media.audio.url}?t=${Date.now()}`
+    player.classList.remove('hidden')
+    vSet('#audioStatus', `صدای دوبله آماده شد (${formatSize(blob.size)}) · می‌توانی پایین همین بخش گوش کنی.`)
     toast('صدای دوبله ساخته شد', 'ok')
   } catch (error) {
     vSet('#audioStatus', '')
@@ -420,7 +437,7 @@ function renderTimeline(segments) {
       const left = (start / total) * 100
       const width = Math.max(1.5, (duration / total) * 100)
       return `
-        <div class="timeline-row" data-id="${escapeHtml(segment.id)}">
+        <div class="timeline-row${segment.id === videoState.selectedSegmentId ? ' selected' : ''}" data-id="${escapeHtml(segment.id)}">
           <div class="timeline-label ${escapeHtml(segment.type)}">
             <span>${escapeHtml(kindLabel[segment.type] ?? segment.type)}</span>
             <span class="timeline-time">${formatClock(start)} +${formatClock(duration)}</span>
@@ -447,9 +464,14 @@ async function buildDraft() {
   vSet('#draftStatus', 'در حال ساخت درفت با capcut-cli…')
   try {
     const response = await api('POST', `/api/video/projects/${videoState.projectId}/draft`, {
-      muteOriginal: $v('#muteOriginal').checked,
+      originalVolume: Number($v('#originalVolume').value || 0) / 100,
     })
-    vSet('#draftStatus', `درفت ساخته شد: ${response.draft.path}`)
+    vSet(
+      '#draftStatus',
+      response.reused
+        ? 'درفت موجود است و ورودی‌ها تغییری نکرده‌اند.'
+        : `درفت ساخته شد: ${response.draft.path}`,
+    )
     await reloadDraft()
     toast('درفت ساخته شد', 'ok')
   } catch (error) {
@@ -473,6 +495,170 @@ async function reloadDraft() {
 async function draftCommand(args) {
   await api('POST', `/api/video/projects/${videoState.projectId}/draft/command`, { args })
   await reloadDraft()
+}
+
+/* ---------- segment editor ---------- */
+
+const selectedSegment = () =>
+  videoState.segments.find((segment) => segment.id === videoState.selectedSegmentId) ?? null
+
+async function loadEnums() {
+  const fill = async (key, selector) => {
+    if (videoState.enums[key]) return
+    try {
+      const response = await api('GET', `/api/video/enums/${key}`)
+      videoState.enums[key] = response.items ?? []
+      const select = $v(selector)
+      select.innerHTML =
+        '<option value="">بدون تغییر</option>' +
+        videoState.enums[key]
+          .map(
+            (item) =>
+              `<option value="${escapeHtml(item.slug)}">${escapeHtml(item.name)}</option>`,
+          )
+          .join('')
+    } catch (error) {
+      console.warn('enums', key, error.message)
+    }
+  }
+  await Promise.all([
+    fill('transitions', '#segTransition'),
+    fill('masks', '#segMask'),
+    fill('text-intros', '#segTextIntro'),
+  ])
+}
+
+function openSegmentEditor(id) {
+  videoState.selectedSegmentId = id
+  const segment = selectedSegment()
+  const card = $v('#segmentEditor')
+  if (!segment) {
+    card.classList.add('hidden')
+    return
+  }
+  card.classList.remove('hidden')
+  $v('#segmentEditorKind').textContent = segment.type
+  $v('#segmentEditorInfo').textContent = `${segment.label ?? ''} · شروع ${formatClock(segment.start_us / 1e6)} · مدت ${formatClock(segment.duration_us / 1e6)}`
+  $v('#segText').value = segment.type === 'text' ? String(segment.label ?? '') : ''
+  $v('#segText').closest('.field').classList.toggle('hidden', segment.type !== 'text')
+  $v('#segTextStyle').classList.toggle('hidden', segment.type !== 'text')
+  for (const selector of ['#segFontSize', '#segAlign', '#segX', '#segY', '#segBorderWidth', '#segShadow', '#segTextIntro']) {
+    $v(selector).value = ''
+  }
+  $v('#segColorOn').checked = false
+  $v('#segBorderColorOn').checked = false
+  $v('#segSpeed').value = segment.speed ?? 1
+  $v('#segVolume').value = segment.volume ?? 1
+  $v('#segOpacity').value = segment.opacity ?? 1
+  $v('#segShift').value = 0
+  $v('#segTrimStart').value = 0
+  $v('#segTrimDuration').value = (segment.duration_us / 1e6).toFixed(2)
+  $v('#segTransition').value = ''
+  $v('#segMask').value = ''
+  vSet('#segmentEditorStatus', '')
+  renderTimeline(videoState.segments)
+  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  loadEnums()
+}
+
+async function applySegmentEditor() {
+  const segment = selectedSegment()
+  if (!segment) return
+  const id = segment.id
+  const commands = []
+  const number = (selector, fallback) => {
+    const value = Number($v(selector).value)
+    return Number.isFinite(value) ? value : fallback
+  }
+  if (segment.type === 'text') {
+    const text = $v('#segText').value
+    if (text && text !== segment.label) commands.push(['set-text', id, text])
+  }
+  const speed = number('#segSpeed', segment.speed ?? 1)
+  if (Math.abs(speed - (segment.speed ?? 1)) > 1e-3) commands.push(['speed', id, String(speed)])
+  const volume = number('#segVolume', segment.volume ?? 1)
+  if (Math.abs(volume - (segment.volume ?? 1)) > 1e-3) commands.push(['volume', id, String(volume)])
+  const opacity = number('#segOpacity', segment.opacity ?? 1)
+  if (Math.abs(opacity - (segment.opacity ?? 1)) > 1e-3) commands.push(['opacity', id, String(opacity)])
+  const shift = number('#segShift', 0)
+  if (Math.abs(shift) > 1e-3) commands.push(['shift', id, `${shift > 0 ? '+' : ''}${shift}s`])
+  const trimStart = number('#segTrimStart', 0)
+  const trimDuration = number('#segTrimDuration', segment.duration_us / 1e6)
+  if (trimStart > 0 || Math.abs(trimDuration - segment.duration_us / 1e6) > 0.05) {
+    commands.push(['trim', id, String(trimStart), String(trimDuration)])
+  }
+  if (segment.type === 'text') {
+    const styleArgs = []
+    const fontSize = Number($v('#segFontSize').value)
+    if (Number.isFinite(fontSize) && fontSize > 0) styleArgs.push('--font-size', String(fontSize))
+    const align = $v('#segAlign').value
+    if (align !== '') styleArgs.push('--align', align)
+    for (const [selector, flag] of [
+      ['#segX', '--x'],
+      ['#segY', '--y'],
+      ['#segBorderWidth', '--border-width'],
+    ]) {
+      const value = $v(selector).value.trim()
+      if (value !== '') styleArgs.push(flag, value)
+    }
+    if ($v('#segColorOn').checked) styleArgs.push('--color', $v('#segColor').value)
+    if ($v('#segBorderColorOn').checked) {
+      styleArgs.push('--border-color', $v('#segBorderColor').value)
+    }
+    const shadow = $v('#segShadow').value
+    if (shadow === 'on') styleArgs.push('--shadow')
+    if (shadow === 'off') styleArgs.push('--no-shadow')
+    if (styleArgs.length) commands.push(['text-style', id, ...styleArgs])
+    const intro = $v('#segTextIntro').value
+    if (intro) commands.push(['text-anim', id, '--intro', intro])
+  }
+  const transition = $v('#segTransition').value
+  if (transition) commands.push(['transition', id, transition])
+  const mask = $v('#segMask').value
+  if (mask) commands.push(['mask', id, mask])
+
+  if (!commands.length) {
+    vSet('#segmentEditorStatus', 'تغییری برای اعمال نیست.')
+    return
+  }
+  vSet('#segmentEditorStatus', 'در حال اعمال…')
+  try {
+    for (const args of commands) {
+      await api('POST', `/api/video/projects/${videoState.projectId}/draft/command`, { args })
+    }
+    vSet('#segmentEditorStatus', `${commands.length} تغییر اعمال شد.`)
+    await reloadDraft()
+    openSegmentEditor(id)
+    toast('تایم‌لاین به‌روز شد', 'ok')
+  } catch (error) {
+    vSet('#segmentEditorStatus', '')
+    showError(error)
+  }
+}
+
+async function removeSelectedSegment() {
+  const segment = selectedSegment()
+  if (!segment) return
+  if (!confirm('این قطعه از تایم‌لاین حذف شود؟')) return
+  try {
+    await draftCommand(['remove', segment.id])
+    videoState.selectedSegmentId = null
+    $v('#segmentEditor').classList.add('hidden')
+    toast('قطعه حذف شد', 'ok')
+  } catch (error) {
+    showError(error)
+  }
+}
+
+async function duplicateSelectedSegment() {
+  const segment = selectedSegment()
+  if (!segment) return
+  try {
+    await draftCommand(['duplicate', segment.id])
+    toast('قطعه تکرار شد', 'ok')
+  } catch (error) {
+    showError(error)
+  }
 }
 
 /* ---------- render ---------- */
@@ -524,7 +710,7 @@ function drawSubtitle(ctx, time, width, height) {
   if (!cue) return
   const fontSize = Math.max(16, Math.round(width / 24))
   ctx.save()
-  ctx.font = `600 ${fontSize}px Vazirmatn, system-ui, sans-serif`
+  ctx.font = `600 ${fontSize}px ${videoState.captionFont ?? 'Vazirmatn'}, system-ui, sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.direction = 'rtl'
@@ -583,7 +769,7 @@ async function renderVideo() {
   vSet('#renderStatus', 'آماده‌سازی…')
 
   try {
-    await document.fonts.load('600 24px Vazirmatn').catch(() => {})
+    await document.fonts.load(`600 24px ${videoState.captionFont ?? 'Vazirmatn'}`).catch(() => {})
     // The visible preview element is used on purpose: a detached video never
     // presents frames, so requestVideoFrameCallback would stop firing.
     const video = source
@@ -800,6 +986,9 @@ function bindVideoTab() {
     if (!file) return
     try {
       await uploadMedia('audio', file, { progress: '#audioProgress', status: '#audioStatus' })
+      const player = $v('#generatedAudio')
+      player.src = `${videoState.project.media.audio.url}?t=${Date.now()}`
+      player.classList.remove('hidden')
     } catch (error) {
       showError(error)
     } finally {
@@ -857,13 +1046,36 @@ function bindVideoTab() {
   $v('#generateAudio').addEventListener('click', () => generateAudio())
   $v('#buildDraft').addEventListener('click', () => buildDraft())
   $v('#reloadDraft').addEventListener('click', () => reloadDraft().catch(showError))
+  $v('#renderFont').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    try {
+      const face = new FontFace('AwaCaptionFont', await file.arrayBuffer())
+      await face.load()
+      document.fonts.add(face)
+      videoState.captionFont = 'AwaCaptionFont'
+      vSet('#renderFontStatus', `فونت «${file.name}» برای زیرنویس سوخته فعال شد.`)
+      toast('فونت بارگذاری شد', 'ok')
+    } catch (error) {
+      showError(error)
+    } finally {
+      event.target.value = ''
+    }
+  })
+  $v('#segApply').addEventListener('click', () => applySegmentEditor())
+  $v('#segDelete').addEventListener('click', () => removeSelectedSegment())
+  $v('#segDuplicate').addEventListener('click', () => duplicateSelectedSegment())
   $v('#renderVideo').addEventListener('click', () => renderVideo())
   $v('#cancelRender').addEventListener('click', () => {
     videoState.renderAbort = true
   })
   $v('#timelineList').addEventListener('click', async (event) => {
     const button = event.target.closest('button[data-op]')
-    if (!button) return
+    if (!button) {
+      const row = event.target.closest('.timeline-row')
+      if (row) openSegmentEditor(row.dataset.id)
+      return
+    }
     const { op, id } = button.dataset
     try {
       if (op === 'volume') await draftCommand(['volume', id, '0.3'])

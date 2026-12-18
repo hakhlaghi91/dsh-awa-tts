@@ -10,6 +10,13 @@ const ok = (description, schema) => ({
   content: json(schema ?? { type: 'object' }),
 })
 
+const projectId = {
+  name: 'id',
+  in: 'path',
+  required: true,
+  schema: { type: 'string', example: 'vid_1a2b3c4d5e6f' },
+}
+
 const jobId = {
   name: 'id',
   in: 'path',
@@ -274,6 +281,187 @@ export function buildOpenApi({ version, url }) {
             400: errorResponse,
             502: errorResponse,
           },
+        },
+      },
+      '/api/video/system': {
+        get: {
+          summary: 'Toolchain and limits for the video editor (ffmpeg, ffprobe, yt-dlp, capcut-cli)',
+          responses: { 200: ok('Tool availability and upload limits') },
+        },
+      },
+      '/api/video/projects': {
+        get: { summary: 'List video projects', responses: { 200: ok('Project summaries') } },
+        post: {
+          summary: 'Create a video project',
+          requestBody: {
+            required: true,
+            content: json({ type: 'object', properties: { name: { type: 'string' } } }),
+          },
+          responses: { 200: ok('Created project'), 400: errorResponse },
+        },
+      },
+      '/api/video/projects/{id}': {
+        get: {
+          summary: 'Read one video project',
+          parameters: [projectId],
+          responses: { 200: ok('Project'), 404: errorResponse },
+        },
+        delete: {
+          summary: 'Delete a project and its files',
+          parameters: [projectId],
+          responses: { 200: ok('Removed'), 404: errorResponse },
+        },
+      },
+      '/api/video/projects/{id}/media/{kind}': {
+        post: {
+          summary: 'Upload media (kind: video | audio | subtitles) as a raw body',
+          description:
+            'The request body is the file itself. `?filename=` selects the extension. The file is probed before it replaces stored media.',
+          parameters: [
+            projectId,
+            { name: 'kind', in: 'path', required: true, schema: { type: 'string', enum: ['video', 'audio', 'subtitles'] } },
+            { name: 'filename', in: 'query', schema: { type: 'string' } },
+          ],
+          requestBody: { required: true, content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
+          responses: { 200: ok('Stored project'), 400: errorResponse, 404: errorResponse },
+        },
+        get: {
+          summary: 'Stream stored media with HTTP Range support',
+          parameters: [
+            projectId,
+            { name: 'kind', in: 'path', required: true, schema: { type: 'string', enum: ['video', 'audio', 'subtitles'] } },
+          ],
+          responses: { 200: { description: 'Media bytes' }, 206: { description: 'Partial content' }, 404: errorResponse },
+        },
+      },
+      '/api/video/projects/{id}/subtitles': {
+        post: {
+          summary: 'Store subtitle text (SRT or VTT) for the project',
+          parameters: [projectId],
+          requestBody: {
+            required: true,
+            content: json({ type: 'object', required: ['srt'], properties: { srt: { type: 'string' } } }),
+          },
+          responses: { 200: ok('Stored project'), 400: errorResponse },
+        },
+      },
+      '/api/video/youtube/formats': {
+        post: {
+          summary: 'List downloadable qualities for a YouTube URL',
+          requestBody: {
+            required: true,
+            content: json({ type: 'object', required: ['url'], properties: { url: { type: 'string' } } }),
+          },
+          responses: { 200: ok('Title, duration and formats'), 400: errorResponse, 502: errorResponse },
+        },
+      },
+      '/api/video/youtube/cookies': {
+        get: { summary: 'Cookie file status', responses: { 200: ok('Present, bytes and update time') } },
+        post: {
+          summary: 'Store a Netscape cookies.txt export for yt-dlp',
+          requestBody: {
+            required: true,
+            content: json({ type: 'object', required: ['text'], properties: { text: { type: 'string' } } }),
+          },
+          responses: { 200: ok('Stored'), 400: errorResponse },
+        },
+        delete: { summary: 'Remove the stored cookies', responses: { 200: ok('Removed') } },
+      },
+      '/api/video/projects/{id}/youtube': {
+        post: {
+          summary: 'Download a YouTube video into the project as a background task',
+          parameters: [projectId],
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              required: ['url'],
+              properties: {
+                url: { type: 'string' },
+                formatId: { type: 'string', description: 'A format id from /api/video/youtube/formats' },
+              },
+            }),
+          },
+          responses: { 200: ok('Task id'), 400: errorResponse, 404: errorResponse },
+        },
+      },
+      '/api/video/tasks/{id}': {
+        get: {
+          summary: 'Task status and log',
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: ok('Task'), 404: errorResponse },
+        },
+      },
+      '/api/video/projects/{id}/draft': {
+        post: {
+          summary: 'Build or reuse the CapCut draft from the project media',
+          description:
+            'The draft is rebuilt only when the inputs change; otherwise the existing one is returned with reused=true.',
+          parameters: [projectId],
+          requestBody: {
+            required: false,
+            content: json({
+              type: 'object',
+              properties: {
+                originalVolume: { type: 'number', minimum: 0, maximum: 1, description: 'Level of the original video audio; 0 mutes it' },
+                audioStart: { type: 'number' },
+                subtitles: { type: 'boolean' },
+              },
+            }),
+          },
+          responses: { 200: ok('Draft path and steps'), 400: errorResponse, 404: errorResponse },
+        },
+        get: {
+          summary: 'Draft info, tracks and segments',
+          parameters: [projectId],
+          responses: { 200: ok('Draft timeline'), 404: errorResponse },
+        },
+      },
+      '/api/video/projects/{id}/draft/command': {
+        post: {
+          summary: 'Run one whitelisted capcut-cli command on the draft',
+          parameters: [projectId],
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              required: ['args'],
+              properties: { args: { type: 'array', items: { type: 'string' }, example: ['speed', '<segment-id>', '1.25'] } },
+            }),
+          },
+          responses: { 200: ok('Command result'), 400: errorResponse, 404: errorResponse },
+        },
+      },
+      '/api/video/enums/{category}': {
+        get: {
+          summary: 'List capcut-cli enum slugs (transitions, masks, filters, fonts, ...)',
+          parameters: [
+            { name: 'category', in: 'path', required: true, schema: { type: 'string', example: 'transitions' } },
+          ],
+          responses: { 200: ok('Enum items'), 400: errorResponse },
+        },
+      },
+      '/api/video/projects/{id}/render': {
+        post: {
+          summary: 'Mux browser-encoded H.264 with the project audio into an MP4',
+          description:
+            'The body is raw Annex-B H.264 (what WebCodecs VideoEncoder produces). Video is stream-copied; only the audio is encoded.',
+          parameters: [
+            projectId,
+            { name: 'fps', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 120, default: 30 } },
+          ],
+          requestBody: { required: true, content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } },
+          responses: { 200: ok('Render metadata'), 404: errorResponse },
+        },
+      },
+      '/api/video/projects/{id}/renders/{file}': {
+        get: {
+          summary: 'Download a rendered MP4',
+          parameters: [
+            projectId,
+            { name: 'file', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: { 200: { description: 'MP4 bytes' }, 404: errorResponse },
         },
       },
     },

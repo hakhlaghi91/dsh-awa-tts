@@ -37,6 +37,22 @@ self-contained.
 3. Any session can then call `http://127.0.0.1:8899/api` (see
    `docs/AGENT_GUIDE.md` in the Awa project) or use the `awa_server` tool.
 
+## The web console
+
+The supervised server also serves the Persian console at `http://127.0.0.1:8899/`.
+Besides the TTS tabs (تولید صوت، زیرنویس، کارها، کلیدها، تنظیمات، راهنما) it has a
+mobile-first **ویرایش ویدیو** tab that drives the video project API:
+
+- import a video by upload or from YouTube (quality picker, cookie box for the
+  bot check);
+- store or translate subtitles and generate the Awa dub;
+- build a CapCut draft with capcut-cli and edit its timeline (speed, volume,
+  opacity, trim, shift, transitions, masks, text styles);
+- render an MP4 in the browser with WebCodecs and mux it server-side.
+
+The plugin itself only supervises the server; the editor is part of the Awa
+project.
+
 ## Limitations
 
 - The plugin only supervises the server process; it does not install Awa or

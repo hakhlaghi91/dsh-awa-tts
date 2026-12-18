@@ -1,6 +1,6 @@
 ---
 name: awa-tts
-description: تبدیل زیرنویس SRT به گفتار با سرویس محلی Awa TTS (Gemini TTS، چرخش کلیدها، لحن و احساسات، خروجی WAV/MP3) و مدیریت سرور آن. Use when asked to turn subtitles into audio, dub a video, preview a voice, tag emotions, or manage the Awa TTS server.
+description: تبدیل زیرنویس SRT به گفتار با سرویس محلی Awa TTS (Gemini TTS، چرخش کلیدها، لحن و احساسات، خروجی WAV/MP3)، ویرایش ویدیو با درفت CapCut و رندر در مرورگر، و مدیریت سرور آن. Use when asked to turn subtitles into audio, dub or edit a video, build a CapCut draft, preview a voice, tag emotions, or manage the Awa TTS server.
 whenToUse: هر وقت کاربر خواست زیرنویس یا متن را به صدا تبدیل کند، ویدیویی را دوبله کند، صدا/مدل TTS را ببیند یا تست کند، یا سرور awa-tts را اجرا/تنظیم کند.
 ---
 
@@ -52,6 +52,40 @@ curl -s $BASE/api/dsh/providers | jq
 - پلاگین `dsh-awa-tts` ابزار `awa_server` را هم ثبت می‌کند: `status`، `start`، `stop`، `restart`، `logs`.
 - روش ترجمه `dsh` هر پرووایدر DSH را می‌پذیرد؛ کلیدها توسط خود پلاگین از DSH منتقل می‌شوند و فقط نامشان لاگ می‌شود. Google از مسیر بومی Gemini با کلیدهای آوا کار می‌کند.
 ```
+
+## ویرایش ویدیو (تب «ویرایش ویدیو»)
+
+```bash
+BASE=http://127.0.0.1:8899
+ID=$(curl -s -X POST $BASE/api/video/projects -H 'content-type: application/json' \
+  -d '{"name":"demo"}' | jq -r '.project.id')
+
+# ورودی ویدیو: آپلود خام یا یوتیوب (با انتخاب کیفیت)
+curl -s -X POST "$BASE/api/video/projects/$ID/media/video?filename=clip.mp4" \
+  --data-binary @clip.mp4 -H 'content-type: video/mp4' > /dev/null
+curl -s -X POST $BASE/api/video/youtube/formats -H 'content-type: application/json' \
+  -d '{"url":"https://youtu.be/VIDEO_ID"}' | jq '.formats[:3]'
+
+# زیرنویس: ذخیره یا ترجمه
+curl -s -X POST $BASE/api/video/projects/$ID/subtitles -H 'content-type: application/json' \
+  -d "{\"srt\": $(jq -Rs . fa.srt)}" > /dev/null
+
+# ساخت درفت CapCut؛ originalVolume درصد صدای اصلی (۰ = قطع)
+curl -s -X POST $BASE/api/video/projects/$ID/draft -H 'content-type: application/json' \
+  -d '{"originalVolume":0.3}' | jq '.draft.path'
+curl -s $BASE/api/video/projects/$ID/draft | jq '.segments.segments'
+curl -s -X POST $BASE/api/video/projects/$ID/draft/command -H 'content-type: application/json' \
+  -d '{"args":["speed","<segment-id>","1.25"]}' | jq
+curl -s $BASE/api/video/enums/transitions | jq '.count'
+
+# رندر: H.264 خام از WebCodecs را با صدای پروژه در MP4 ادغام کن
+curl -s -X POST "$BASE/api/video/projects/$ID/render?fps=30" \
+  --data-binary @encoded.h264 | jq '.render'
+```
+
+- رندر در مرورگر با WebCodecs انجام می‌شود و سرور فقط mux می‌کند (`-c:v copy`)، پس کدگذاری ویدیو روی سرور اتفاق نمی‌افتد.
+- کوکی یوتیوب (برای خطای «Sign in to confirm…») در `data/video/cookies.txt` نگهداری می‌شود: `POST /api/video/youtube/cookies`.
+- `draft` تکراری کار نمی‌کند: اگر ورودی‌ها تغییر نکرده باشند همان درفت با `reused: true` برمی‌گردد.
 
 - تنظیمات را می‌توان در هر زمان با `PATCH /api/settings` عوض کرد: مدل، صدا، زبان، لحن (`tonePreset`)، `autoEmotion`، شدت احساسات، فرمت خروجی و …
 - فهرست مدل‌ها، صداها، زبان‌ها، لحن‌ها و احساسات: `GET /api/providers`

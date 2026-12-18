@@ -385,7 +385,8 @@ curl -s -X POST $BASE/api/translate -H 'content-type: application/json' \
 ### 4.9 Video projects (editor tab)
 
 A video project ties one uploaded video, one audio track and one subtitle file
-to a CapCut draft. Media lives under `data/video/<id>/`.
+to a CapCut draft. Media lives under `data/video/<id>/`; the console tab
+"ویرایش ویدیو" is a thin UI over these endpoints.
 
 ```bash
 BASE=http://127.0.0.1:8899
@@ -401,19 +402,29 @@ curl -s -X POST "$BASE/api/video/projects/$ID/media/video?filename=clip.mp4" \
 curl -s -X POST "$BASE/api/video/projects/$ID/media/subtitles?filename=fa.srt" \
   --data-binary @fa.srt -H 'content-type: text/plain' > /dev/null
 
-# YouTube import runs as a background task
+# YouTube: list qualities, then import one as a background task
+curl -s -X POST $BASE/api/video/youtube/formats -H 'content-type: application/json' \
+  -d '{"url":"https://youtu.be/VIDEO_ID"}' | jq '.title, .formats[:3]'
 curl -s -X POST $BASE/api/video/projects/$ID/youtube \
-  -H 'content-type: application/json' -d '{"url":"https://youtu.be/VIDEO_ID"}' | jq '.task'
+  -H 'content-type: application/json' \
+  -d '{"url":"https://youtu.be/VIDEO_ID","formatId":"137"}' | jq '.task'
 curl -s $BASE/api/video/tasks/<taskId> | jq '.task.status, .task.log[-3:]'
 
-# build the CapCut draft (video + audio + SRT, muting the original audio)
+# YouTube cookies (only when YouTube asks to "confirm you are not a bot")
+curl -s $BASE/api/video/youtube/cookies | jq
+curl -s -X POST $BASE/api/video/youtube/cookies -H 'content-type: application/json' \
+  --data-binary "$(jq -Rs '{text: .}' cookies.txt)" | jq
+
+# build the CapCut draft (video + audio + SRT); originalVolume 0..1
+# controls the original video audio while the Awa dub stays on its own track
 curl -s -X POST $BASE/api/video/projects/$ID/draft \
-  -H 'content-type: application/json' -d '{"muteOriginal":true}' | jq '.draft.path'
+  -H 'content-type: application/json' -d '{"originalVolume":0.3}' | jq '.draft.path'
 
 # read the timeline, or run one whitelisted capcut-cli command on it
 curl -s $BASE/api/video/projects/$ID/draft | jq '.segments.segments'
 curl -s -X POST $BASE/api/video/projects/$ID/draft/command \
   -H 'content-type: application/json' -d '{"args":["speed","<segment-id>","1.25"]}' | jq
+curl -s $BASE/api/video/enums/transitions | jq '.count'
 
 # mux the browser-encoded H.264 with the project audio
 curl -s -X POST "$BASE/api/video/projects/$ID/render?fps=30" \
@@ -421,13 +432,21 @@ curl -s -X POST "$BASE/api/video/projects/$ID/render?fps=30" \
 ```
 
 - Media uploads are streamed to disk (`?filename=` picks the extension); the
-  cap is 4 GB per file.
+  cap is 4 GB per file. Files are probed with ffprobe and rejected before they
+  replace stored media, so a broken upload never destroys a working track.
 - `GET .../media/{video|audio|subtitles}` serves the file with Range support, so
   the browser can seek it.
+- `draft` is idempotent: it returns the existing draft with `reused: true` when
+  the inputs did not change, and rebuilds otherwise (any manual timeline edits
+  are then lost).
+- `draft/command` is restricted to a whitelist of capcut-cli commands
+  (`segments`, `speed`, `volume`, `trim`, `shift`, `text-style`, `text-anim`,
+  `transition`, `mask`, `duplicate`, `remove`, ...).
 - `render` accepts raw Annex-B H.264 (what WebCodecs produces) and muxes it
   with the project audio using `-c:v copy`, so no video re-encoding happens on
   the server.
-- `draft/command` is restricted to a whitelist of capcut-cli commands.
+- YouTube downloads need a JS runtime for the player challenge (yt-dlp uses
+  Node) and often cookies; both are handled, but stale cookies fail again.
 
 ---
 

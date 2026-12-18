@@ -445,3 +445,20 @@ audio { width: 100%; margin-top: 8px; }
   .timeline-label { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; }
   #tab-video video { max-height: 32vh; }
 }
+
+/* ---------- segment editor ---------- */
+
+.timeline-row { cursor: pointer; }
+.timeline-row.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.segment-editor { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.segment-editor .row > * { flex: 1 1 160px; }
+.segment-editor .row > .field.small { flex: 0 1 130px; }
+@media (max-width: 760px) {
+  .segment-editor .row > *,
+  .segment-editor .row > .field.small { flex: 1 1 100%; max-width: none; }
+}
+.color-input { max-width: 54px; height: 32px; padding: 2px; align-self: flex-end; margin-bottom: 9px; }
+#segTextStyle { border-top: 1px dashed var(--border); margin-top: 8px; padding-top: 4px; }

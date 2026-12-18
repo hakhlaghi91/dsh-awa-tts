@@ -64,6 +64,17 @@ const sendJson = (response, status, payload, requestId) => {
   response.end(body)
 }
 
+/**
+ * Content-Disposition for an arbitrary file name. Header values are Latin-1
+ * only, so non-ASCII names (Persian job titles, for example) go in the
+ * RFC 5987 `filename*` parameter with an ASCII fallback.
+ */
+const contentDisposition = (disposition, fileName) => {
+  const name = String(fileName ?? 'download')
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+  return `${disposition}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`
+}
+
 const sendBinary = (
   response,
   status,
@@ -77,9 +88,7 @@ const sendBinary = (
   response.writeHead(status, {
     'content-type': contentType,
     'content-length': buffer.length,
-    ...(disposition
-      ? { 'content-disposition': `${disposition}; filename="${fileName}"` }
-      : {}),
+    ...(disposition ? { 'content-disposition': contentDisposition(disposition, fileName) } : {}),
     'x-request-id': requestId,
     'access-control-allow-origin': '*',
     ...extraHeaders,
