@@ -149,6 +149,10 @@
 
         <div class="card">
           <h2>ترجمهٔ زیرنویس به فارسی</h2>
+          <label class="field">
+            <span>بارگذاری فایل SRT</span>
+            <input id="translateFile" type="file" accept=".srt,.txt,text/plain" />
+          </label>
           <div class="row">
             <label class="field grow">
               <span>روش ترجمه</span>
@@ -161,7 +165,6 @@
               <span>مدل</span>
               <select id="translateModel"></select>
             </label>
-            <button id="loadModels" class="btn small ghost" type="button">بارگذاری مدل‌ها</button>
             <label class="field small">
               <span>سبک</span>
               <select id="translateStyle">
@@ -169,13 +172,22 @@
                 <option value="formal">فارسی رسمی</option>
               </select>
             </label>
+            <label class="field small">
+              <span>اندازهٔ هر بخش (کاراکتر)</span>
+              <input id="translateBatchChars" type="number" min="500" max="8000" step="100" />
+            </label>
           </div>
           <div class="actions">
+            <button id="loadModels" class="btn ghost" type="button">بارگذاری مدل‌ها</button>
             <button id="translateSrt" class="btn primary">ترجمه به فارسی</button>
             <button id="downloadPersianSrt" class="btn ghost" disabled>دانلود SRT فارسی</button>
             <button id="sendToTts" class="btn ghost">ارسال به تولید صوت</button>
             <span id="translateStatus" class="muted"></span>
           </div>
+          <p class="muted small">
+            متن طولانی به بخش‌های قابل تنظیم تقسیم می‌شود تا از محدودیت کانتکست مدل عبور نکند،
+            اما خروجی نهایی همیشه یک فایل SRT کامل است.
+          </p>
           <textarea id="persianSrt" rows="8" placeholder="زیرنویس فارسی اینجا می‌آید…"></textarea>
         </div>
       </section>

@@ -128,6 +128,7 @@ desired.)
 | POST | `/api/voice/preview` | Synthesize a short WAV voice sample |
 | POST | `/api/subtitles/extract` | Extract SRT from a YouTube URL (transcript API or yt-dlp) |
 | POST | `/api/translate` | Translate SRT to Persian, keeping cue timings |
+| GET | `/api/dsh/providers` | Providers and models configured in the DSH profile |
 
 Success bodies contain `ok: true`; failures return
 `{ok: false, requestId, error: {code, message, details}}` with an HTTP status
@@ -162,6 +163,7 @@ rejected with the allowed names in `error.details`.
 | `dshModelBaseUrl` | `https://api.subq.ai/v1` | OpenAI-compatible endpoint for the "DSH model" method |
 | `dshModelName` | `subq-savant-1.4` | Model id for that endpoint |
 | `dshApiKeyEnv` | `SUBQ_API_KEY` | Environment variable holding its key |
+| `dshConfigPath` | `""` | Explicit DSH profile patch path (auto-detected from `DSH_PROFILE_DIR`/`DSH_HOME`) |
 | `apiBase` | Gemini v1beta URL | REST base (proxies, tests) |
 | `targetChunkSeconds` | `240` | Soft target spoken length of one request |
 | `maxChunkChars` | `6000` | Hard character cap per request |

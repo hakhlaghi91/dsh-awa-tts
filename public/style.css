@@ -33,7 +33,7 @@ body {
     var(--bg);
   color: var(--text);
   font-family: Vazirmatn, "Segoe UI", Tahoma, system-ui, sans-serif;
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.65;
   min-height: 100vh;
   overflow-x: hidden;
@@ -364,4 +364,27 @@ audio { width: 100%; margin-top: 8px; }
 @media (max-width: 560px) {
   .emotion-row { grid-template-columns: 34px minmax(0, 1fr); }
   .emotion-row select { grid-column: 1 / -1; }
+}
+
+/* ---------- subtitles tab: compact and stacked on phones ---------- */
+
+#tab-subtitles { font-size: 12.5px; }
+#tab-subtitles .card { padding: 13px; }
+#tab-subtitles h2 { font-size: 0.92rem; }
+#tab-subtitles .field > span { font-size: 0.73rem; }
+#tab-subtitles input,
+#tab-subtitles select,
+#tab-subtitles textarea { font-size: 0.78rem; padding: 6px 9px; }
+#tab-subtitles .btn { font-size: 0.76rem; padding: 5px 10px; }
+#tab-subtitles textarea { min-height: 150px; }
+#tab-subtitles .row > * { flex: 1 1 200px; }
+#tab-subtitles .row > .field.small { flex: 0 1 170px; }
+#tab-subtitles .actions { margin-top: 10px; }
+#tab-subtitles .actions .btn { flex: 0 1 auto; }
+
+@media (max-width: 760px) {
+  #tab-subtitles .row > *,
+  #tab-subtitles .row > .field.small { flex: 1 1 100%; max-width: none; }
+  #tab-subtitles .actions .btn { flex: 1 1 100%; justify-content: center; }
+  #tab-subtitles .actions > .muted { flex: 1 1 100%; }
 }

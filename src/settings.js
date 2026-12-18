@@ -46,6 +46,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   dshModelName: 'subq-savant-1.4',
   /** Environment variable holding that endpoint's API key. */
   dshApiKeyEnv: 'SUBQ_API_KEY',
+  /** Optional explicit path to the DSH profile cordis patch. */
+  dshConfigPath: '',
   /** REST base URL; overridable for proxies and tests. */
   apiBase: 'https://generativelanguage.googleapis.com/v1beta',
   /** Soft target for the estimated spoken duration of one TTS request. */
@@ -101,6 +103,7 @@ const RULES = {
   dshModelBaseUrl: { type: 'string', maxLength: 300 },
   dshModelName: { type: 'string', minLength: 1, maxLength: 200 },
   dshApiKeyEnv: { type: 'string', minLength: 1, maxLength: 100 },
+  dshConfigPath: { type: 'string', maxLength: 500 },
   apiBase: { type: 'url' },
   targetChunkSeconds: { type: 'number', min: 10, max: 480 },
   maxChunkChars: { type: 'number', min: 200, max: 8000, integer: true },

@@ -13,6 +13,7 @@ const state = {
   activeTab: 'create',
   polling: false,
   detailSignature: null,
+  dshProviders: null,
 }
 
 const $ = (selector) => document.querySelector(selector)
@@ -786,12 +787,50 @@ const downloadText = (fileName, text) => {
 const refreshTranslateModelOptions = () => {
   if (!state.settings) return
   const select = $('#translateModel')
-  if ($('#translateMethod').value === 'dsh') {
+  if ($('#translateMethod').value !== 'dsh') {
+    fillTextModelSelect(select, state.settings.translateModel)
+    return
+  }
+  const providers = state.dshProviders?.providers ?? []
+  if (providers.length === 0) {
     const model = state.settings.dshModelName ?? 'subq-savant-1.4'
     select.innerHTML = `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`
-  } else {
-    fillTextModelSelect(select, state.settings.translateModel)
+    return
   }
+  select.innerHTML = providers
+    .map(
+      (provider) => `
+        <optgroup label="${escapeHtml(provider.id)} · ${escapeHtml(provider.baseUrl)}${provider.apiKeyEnv ? ' · کلید: ' + escapeHtml(provider.apiKeyEnv) : ''}">
+          ${provider.models
+            .map(
+              (model) =>
+                `<option value="${escapeHtml(`${provider.baseUrl}|${model}`)}">${escapeHtml(model)}</option>`,
+            )
+            .join('')}
+        </optgroup>`,
+    )
+    .join('')
+  const wanted = `${state.settings.dshModelBaseUrl}|${state.settings.dshModelName}`
+  if ([...select.options].some((option) => option.value === wanted)) select.value = wanted
+}
+
+async function loadDshProviders({ notify = false } = {}) {
+  const response = await api('GET', '/api/dsh/providers')
+  state.dshProviders = response
+  refreshTranslateModelOptions()
+  if (notify) {
+    const modelCount = (response.providers ?? []).reduce(
+      (total, provider) => total + provider.models.length,
+      0,
+    )
+    toast(
+      response.warning
+        ? response.warning
+        : `${response.providers.length} پرووایدر و ${modelCount} مدل از DSH بارگذاری شد`,
+      response.warning ? 'bad' : 'ok',
+    )
+  }
+  return response
 }
 
 async function loadSubtitlesTab() {
@@ -799,8 +838,18 @@ async function loadSubtitlesTab() {
   else await ensureCatalog()
   fillLanguageSelect($('#ytLanguage'), 'auto')
   $('#translateStyle').value = state.settings.translateStyle ?? 'colloquial'
+  $('#translateBatchChars').value = state.settings.translateBatchChars ?? 2500
   refreshTranslateModelOptions()
+  if (!state.dshProviders) loadDshProviders().catch(() => {})
 }
+
+$('#translateFile').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0]
+  if (!file) return
+  $('#sourceSrt').value = await file.text()
+  $('#persianSrt').value = ''
+  $('#downloadPersianSrt').disabled = true
+})
 
 $('#extractSrt').addEventListener('click', async () => {
   const url = $('#ytUrl').value.trim()
@@ -833,22 +882,17 @@ $('#downloadSourceSrt').addEventListener('click', () => {
   downloadText('source.srt', $('#sourceSrt').value)
 })
 
-$('#translateMethod').addEventListener('change', refreshTranslateModelOptions)
+$('#translateMethod').addEventListener('change', () => {
+  refreshTranslateModelOptions()
+  if ($('#translateMethod').value === 'dsh' && !state.dshProviders) {
+    loadDshProviders().catch(showError)
+  }
+})
 
 $('#loadModels').addEventListener('click', async () => {
   try {
     if ($('#translateMethod').value === 'dsh') {
-      const response = await api('GET', '/api/models?source=dsh')
-      const select = $('#translateModel')
-      select.innerHTML = response.models
-        .map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`)
-        .join('')
-      toast(
-        response.models.length
-          ? `${response.models.length} مدل از ${response.baseUrl} بارگذاری شد`
-          : `هیچ مدلی روی ${response.baseUrl} پیدا نشد`,
-        response.models.length ? 'ok' : 'bad',
-      )
+      await loadDshProviders({ notify: true })
       return
     }
     const response = await api('GET', '/api/models?refresh=1')
@@ -875,11 +919,25 @@ $('#translateSrt').addEventListener('click', async () => {
   button.disabled = true
   $('#translateStatus').textContent = 'در حال ترجمه…'
   try {
+    const method = $('#translateMethod').value
+    const selected = $('#translateModel').value
+    let model = selected || undefined
+    const settingsOverride = {
+      translateBatchChars:
+        Number($('#translateBatchChars').value) ||
+        state.settings?.translateBatchChars,
+    }
+    if (method === 'dsh' && selected.includes('|')) {
+      const separator = selected.lastIndexOf('|')
+      settingsOverride.dshModelBaseUrl = selected.slice(0, separator)
+      model = selected.slice(separator + 1)
+    }
     const response = await api('POST', '/api/translate', {
       srt,
-      method: $('#translateMethod').value,
-      model: $('#translateModel').value || undefined,
+      method,
+      model,
       style: $('#translateStyle').value,
+      settings: settingsOverride,
     })
     $('#persianSrt').value = response.srt
     $('#downloadPersianSrt').disabled = false

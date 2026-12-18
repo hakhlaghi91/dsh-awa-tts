@@ -17,6 +17,7 @@ import { encodeWav } from './audio.js'
 import { GeminiTtsProvider } from './gemini.js'
 import { MockTtsProvider } from './mock.js'
 import { extractSubtitles } from './youtube.js'
+import { loadDshProviders } from './dshProviders.js'
 import { TRANSLATE_STYLES, discoverDshModels, translateSrt } from './translate.js'
 
 const VERSION = '0.1.0'
@@ -178,6 +179,7 @@ export function createHandler({
           'POST /api/voice/preview',
           'POST /api/subtitles/extract',
           'POST /api/translate',
+          'GET /api/dsh/providers',
         ],
       }),
     },
@@ -431,6 +433,14 @@ export function createHandler({
           })),
         }
       },
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/dsh\/providers$/,
+      handler: async () => ({
+        ok: true,
+        ...(await loadDshProviders({ settings: store.get() })),
+      }),
     },
     {
       method: 'POST',

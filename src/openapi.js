@@ -124,6 +124,12 @@ export function buildOpenApi({ version, url }) {
           responses: { 200: ok('Translated SRT'), 400: errorResponse, 429: errorResponse, 502: errorResponse },
         },
       },
+      '/api/dsh/providers': {
+        get: {
+          summary: 'Providers and models configured in the DSH profile',
+          responses: { 200: ok('Provider catalog (no secrets)') },
+        },
+      },
       '/api/keys': {
         get: { summary: 'List configured API keys (masked)', responses: { 200: ok('Keys') } },
         post: {

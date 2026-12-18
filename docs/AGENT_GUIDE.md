@@ -405,6 +405,7 @@ All settings are mutable at runtime through `PATCH /api/settings`.
 | `dshModelBaseUrl` | string | `https://api.subq.ai/v1` | URL or empty | Endpoint for the "DSH model" translation method |
 | `dshModelName` | string | `subq-savant-1.4` | non-empty | Model id for that endpoint |
 | `dshApiKeyEnv` | string | `SUBQ_API_KEY` | non-empty | Environment variable holding its key |
+| `dshConfigPath` | string | `""` | path | Explicit DSH profile patch; auto-detected otherwise |
 | `apiBase` | URL | Gemini v1beta | http(s) | REST base for proxies/tests |
 | `targetChunkSeconds` | number | `240` | 10–480 | Soft chunk length |
 | `maxChunkChars` | integer | `6000` | 200–8000 | Hard text cap per request |
