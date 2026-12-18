@@ -630,7 +630,10 @@ function renderTimeline(segments) {
             <span class="track-chip">${escapeHtml(KIND_LABEL[row.type] ?? row.type)}${laneTag}</span>
             <span class="timeline-time">${row.items.length} قطعه</span>
           </div>
-          <div class="timeline-track" style="width:${width}px">${blocks}</div>
+          <div class="timeline-track" style="width:${width}px">
+            <span class="lane-icon ${kind}" title="${escapeHtml(KIND_LABEL[row.type] ?? row.type)}">${row.type === 'audio' ? '🎵' : row.type === 'text' ? '💬' : '🎬'}</span>
+            ${blocks}
+          </div>
         </div>`
     })
     .join('')
