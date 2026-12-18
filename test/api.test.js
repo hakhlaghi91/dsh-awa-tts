@@ -194,6 +194,7 @@ describe('agent HTTP API', () => {
     assert.equal(job.progress.percent, 100)
     assert.equal(job.result.durationSeconds, 4)
     assert.equal(job.result.sampleRate, 24000)
+    assert.equal(job.result.fileName, 'api-test.wav')
 
     const errors = await call('GET', `/api/jobs/${id}/errors`)
     assert.equal(errors.json.total, 0)

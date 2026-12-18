@@ -10,7 +10,7 @@ import { encodeMp3 } from './mp3.js'
 import { mergeSettings } from './settings.js'
 import { parseSrt } from './srt.js'
 import { buildStylePrompt, countEmotions, normalizeEmotionOverrides, tagCuesWithAi } from './style.js'
-import { newId, percent, round, writeJsonAtomic } from './util.js'
+import { fileSlug, newId, percent, round, writeJsonAtomic } from './util.js'
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled'])
 
@@ -470,7 +470,7 @@ export class JobManager {
         format === 'mp3'
           ? encodeMp3(pcm, settings.sampleRate, settings.mp3Bitrate)
           : encodeWav(pcm, settings.sampleRate)
-      const fileName = `output.${format}`
+      const fileName = `${fileSlug(job.name)}.${format}`
       const mimeType = format === 'mp3' ? 'audio/mpeg' : 'audio/wav'
       const directory = join(this.jobsDir, job.id)
       await mkdir(directory, { recursive: true })

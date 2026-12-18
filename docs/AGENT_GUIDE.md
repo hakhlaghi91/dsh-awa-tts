@@ -267,6 +267,8 @@ Create body:
 - `emotionOverrides`: the manual map
 - `result.chunks`: per-chunk `{start, end, targetSeconds, generatedSeconds,
   stretchRatio, placedSeconds, trimmedSeconds, provider, keyId, style}`
+- `result.fileName` is the job name as a safe file name (`My Video` →
+  `My-Video.wav`), so downloads are named after the video.
 
 ### 4.5 SRT utilities (no job, no TTS cost)
 
@@ -324,6 +326,7 @@ curl -s -X POST $BASE/api/subtitles/extract -H 'content-type: application/json' 
   "ok": true,
   "method": "youtube-transcript-api",
   "videoId": "x9heroXARm4",
+  "title": "عنوان ویدیو",
   "language": "Arabic (auto-generated)",
   "languageCode": "ar",
   "generated": true,
@@ -346,6 +349,8 @@ curl -s -X POST $BASE/api/subtitles/extract -H 'content-type: application/json' 
   in `warning` / `fallbackFrom`.
 - Overlapping auto-captions are merged into sequential cues capped at about
   12 s / 300 characters, so the result is safe for TTS.
+- `title` comes from YouTube's public oEmbed endpoint (best effort, may be
+  null) and is what the console uses for downloaded file names.
 
 Translate an SRT to Persian while keeping every cue timestamp:
 

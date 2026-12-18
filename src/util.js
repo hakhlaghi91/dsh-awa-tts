@@ -44,3 +44,15 @@ export function percent(done, total) {
   if (!total) return 0
   return Math.min(100, Math.round((done / total) * 100))
 }
+
+/** Filesystem-safe base name that keeps Unicode letters (e.g. Persian). */
+export function fileSlug(value, fallback = 'output') {
+  const text = String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 80)
+  return text || fallback
+}

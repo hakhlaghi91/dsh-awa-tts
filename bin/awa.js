@@ -173,6 +173,8 @@ const commandJobs = async (action, positional, flags) => {
   if (action === 'cancel') return print(await request('POST', `/api/jobs/${id}/cancel`))
   if (action === 'delete') return print(await request('DELETE', `/api/jobs/${id}`))
   if (action === 'audio') {
+    const detail = await request('GET', `/api/jobs/${id}`)
+    if (!detail.ok) return
     const response = await fetch(`${baseUrl()}/api/jobs/${id}/audio`)
     if (!response.ok) {
       print(await response.json())
@@ -180,7 +182,7 @@ const commandJobs = async (action, positional, flags) => {
       return
     }
     const buffer = Buffer.from(await response.arrayBuffer())
-    const out = flags.out ?? `awa-${id}.wav`
+    const out = flags.out ?? detail.job?.result?.fileName ?? `awa-${id}.wav`
     await writeFile(out, buffer)
     return print({ ok: true, savedTo: out, bytes: buffer.length })
   }

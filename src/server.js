@@ -396,12 +396,11 @@ export function createHandler({
           throw error
         }
         const job = jobs.get(params[0])
-        const extension = (job.result.fileName.split('.').pop() || 'wav')
         return {
           raw: {
             buffer,
             contentType: job.result.mimeType ?? 'audio/wav',
-            fileName: `awa-${params[0]}.${extension}`,
+            fileName: job.result.fileName,
           },
         }
       },

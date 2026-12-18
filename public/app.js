@@ -15,6 +15,7 @@ const state = {
   detailSignature: null,
   dshProviders: null,
   extractedSrt: '',
+  videoTitle: '',
 }
 
 const $ = (selector) => document.querySelector(selector)
@@ -434,6 +435,7 @@ $('#srtFile').addEventListener('change', async (event) => {
   if (!file) return
   $('#srtText').value = await file.text()
   if (!$('#jobName').value) $('#jobName').value = file.name.replace(/\.(srt|txt)$/i, '')
+  state.videoTitle = file.name.replace(/\.(srt|txt)$/i, '')
 })
 
 $('#overrideChunk').addEventListener('change', (event) => {
@@ -774,8 +776,16 @@ $('#refreshJobs').addEventListener('click', () => loadJobs().catch(showError))
 
 /* ---------- subtitles: extraction and translation ---------- */
 
-const downloadText = (fileName, text) => {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+const fileBaseName = () => {
+  const title = state.videoTitle?.trim() || 'source'
+  const slug = title
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, '-')
+    .slice(0, 80)
+  return slug || 'source'
+}
+
+const downloadText = (fileName, text) => {  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = fileName
@@ -872,6 +882,7 @@ $('#translateFile').addEventListener('change', async (event) => {
   $('#persianSrt').value = ''
   $('#downloadPersianSrt').disabled = true
   $('#translateSourceStatus').textContent = `منبع ترجمه: فایل ${file.name}`
+  if (!state.videoTitle) state.videoTitle = file.name.replace(/\.(srt|txt)$/i, '')
 })
 
 $('#useExtractedSrt').addEventListener('click', () => {
@@ -902,6 +913,8 @@ $('#extractSrt').addEventListener('click', async () => {
     })
     $('#sourceSrt').value = response.srt
     state.extractedSrt = response.srt
+    state.videoTitle = response.title || ''
+    if (response.title && !$('#jobName').value.trim()) $('#jobName').value = response.title
     $('#downloadSourceSrt').disabled = false
     $('#translateSourceStatus').textContent = `منبع ترجمه: SRT استخراج‌شده (${response.cueCount} خط، ${response.method})`
     $('#extractStatus').textContent = `${response.cueCount} خط · ${response.method}${response.language ? ' · ' + response.language : ''}${response.warning ? ' · ' + response.warning : ''}`
@@ -915,7 +928,7 @@ $('#extractSrt').addEventListener('click', async () => {
 })
 
 $('#downloadSourceSrt').addEventListener('click', () => {
-  downloadText('source.srt', $('#sourceSrt').value)
+  downloadText(`${fileBaseName()}.srt`, $('#sourceSrt').value)
 })
 
 $('#translateMethod').addEventListener('change', () => {
@@ -994,7 +1007,7 @@ $('#translateSrt').addEventListener('click', async () => {
 })
 
 $('#downloadPersianSrt').addEventListener('click', () => {
-  downloadText('persian.srt', $('#persianSrt').value)
+  downloadText(`${fileBaseName()}.fa.srt`, $('#persianSrt').value)
 })
 
 $('#sendToTts').addEventListener('click', () => {
@@ -1004,6 +1017,7 @@ $('#sendToTts').addEventListener('click', () => {
     return
   }
   $('#srtText').value = srt
+  if (state.videoTitle && !$('#jobName').value.trim()) $('#jobName').value = state.videoTitle
   switchTab('create')
   toast('زیرنویس فارسی به فرم تولید صوت منتقل شد', 'ok')
 })

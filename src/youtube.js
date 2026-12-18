@@ -301,30 +301,49 @@ const extractWithYtDlp = async ({ url, settings, signal }) => {
  * `method: "auto"` tries youtube-transcript-api first and falls back to
  * yt-dlp; the result records which method served it and any fallback warning.
  */
+/** Best-effort video title from YouTube's public oEmbed endpoint. */
+export async function fetchVideoTitle(videoId, signal) {
+  try {
+    const url = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`
+    const timeout = AbortSignal.timeout(8000)
+    const response = await fetch(url, {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+    if (!response.ok) return null
+    const data = await response.json()
+    return typeof data.title === 'string' && data.title.trim()
+      ? data.title.trim()
+      : null
+  } catch {
+    return null
+  }
+}
+
 export async function extractSubtitles({ url, settings = {}, method = 'auto', signal }) {
   const videoId = youtubeVideoId(url)
+  let result
   if (method === 'transcript') {
-    return extractWithTranscriptApi({ videoId, settings, signal })
-  }
-  if (method === 'yt-dlp') {
-    return extractWithYtDlp({ url, settings, signal })
-  }
-  if (method !== 'auto') {
+    result = await extractWithTranscriptApi({ videoId, settings, signal })
+  } else if (method === 'yt-dlp') {
+    result = await extractWithYtDlp({ url, settings, signal })
+  } else if (method !== 'auto') {
     throw new AwaError('VALIDATION_ERROR', `Unknown extraction method "${method}".`, {
       field: 'method',
       allowed: ['auto', 'transcript', 'yt-dlp'],
     })
-  }
-  try {
-    return await extractWithTranscriptApi({ videoId, settings, signal })
-  } catch (error) {
-    if (error?.code === 'JOB_CANCELLED') throw error
-    const reason = error instanceof AwaError ? error.message : String(error)
-    const result = await extractWithYtDlp({ url, settings, signal })
-    return {
-      ...result,
-      warning: `youtube-transcript-api failed (${reason}); served by yt-dlp.`,
-      fallbackFrom: 'youtube-transcript-api',
+  } else {
+    try {
+      result = await extractWithTranscriptApi({ videoId, settings, signal })
+    } catch (error) {
+      if (error?.code === 'JOB_CANCELLED') throw error
+      const reason = error instanceof AwaError ? error.message : String(error)
+      result = await extractWithYtDlp({ url, settings, signal })
+      result = {
+        ...result,
+        warning: `youtube-transcript-api failed (${reason}); served by yt-dlp.`,
+        fallbackFrom: 'youtube-transcript-api',
+      }
     }
   }
+  return { ...result, title: await fetchVideoTitle(videoId, signal) }
 }
