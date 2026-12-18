@@ -92,6 +92,7 @@ async function api(method, path, body) {
 
 const tabLoaders = {
   subtitles: () => loadSubtitlesTab(),
+  video: () => window.loadVideoTab?.(),
   jobs: () => loadJobs(),
   keys: () => loadKeys(),
   settings: () => loadSettings(),

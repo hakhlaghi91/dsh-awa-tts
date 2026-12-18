@@ -382,6 +382,53 @@ curl -s -X POST $BASE/api/translate -H 'content-type: application/json' \
 - Invalid or incomplete model output fails with `TRANSLATION_ERROR`; missing
   cue indexes are listed in `details.missing`.
 
+### 4.9 Video projects (editor tab)
+
+A video project ties one uploaded video, one audio track and one subtitle file
+to a CapCut draft. Media lives under `data/video/<id>/`.
+
+```bash
+BASE=http://127.0.0.1:8899
+
+# toolchain check (ffmpeg, ffprobe, yt-dlp, capcut-cli)
+curl -s $BASE/api/video/system | jq '.tools'
+
+# create a project, then upload media straight from disk
+ID=$(curl -s -X POST $BASE/api/video/projects -H 'content-type: application/json' \
+  -d '{"name":"demo"}' | jq -r '.project.id')
+curl -s -X POST "$BASE/api/video/projects/$ID/media/video?filename=clip.mp4" \
+  --data-binary @clip.mp4 -H 'content-type: video/mp4' | jq '.project.media.video'
+curl -s -X POST "$BASE/api/video/projects/$ID/media/subtitles?filename=fa.srt" \
+  --data-binary @fa.srt -H 'content-type: text/plain' > /dev/null
+
+# YouTube import runs as a background task
+curl -s -X POST $BASE/api/video/projects/$ID/youtube \
+  -H 'content-type: application/json' -d '{"url":"https://youtu.be/VIDEO_ID"}' | jq '.task'
+curl -s $BASE/api/video/tasks/<taskId> | jq '.task.status, .task.log[-3:]'
+
+# build the CapCut draft (video + audio + SRT, muting the original audio)
+curl -s -X POST $BASE/api/video/projects/$ID/draft \
+  -H 'content-type: application/json' -d '{"muteOriginal":true}' | jq '.draft.path'
+
+# read the timeline, or run one whitelisted capcut-cli command on it
+curl -s $BASE/api/video/projects/$ID/draft | jq '.segments.segments'
+curl -s -X POST $BASE/api/video/projects/$ID/draft/command \
+  -H 'content-type: application/json' -d '{"args":["speed","<segment-id>","1.25"]}' | jq
+
+# mux the browser-encoded H.264 with the project audio
+curl -s -X POST "$BASE/api/video/projects/$ID/render?fps=30" \
+  --data-binary @browser-encoded.h264 | jq '.render'
+```
+
+- Media uploads are streamed to disk (`?filename=` picks the extension); the
+  cap is 4 GB per file.
+- `GET .../media/{video|audio|subtitles}` serves the file with Range support, so
+  the browser can seek it.
+- `render` accepts raw Annex-B H.264 (what WebCodecs produces) and muxes it
+  with the project audio using `-c:v copy`, so no video re-encoding happens on
+  the server.
+- `draft/command` is restricted to a whitelist of capcut-cli commands.
+
 ---
 
 ## 5. Settings reference

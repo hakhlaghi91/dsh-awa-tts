@@ -26,6 +26,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="create" class="active">تولید صوت</button>
       <button data-tab="subtitles">زیرنویس</button>
+      <button data-tab="video">ویرایش ویدیو</button>
       <button data-tab="jobs">کارها</button>
       <button data-tab="keys">کلیدها</button>
       <button data-tab="settings">تنظیمات</button>
@@ -199,6 +200,159 @@
         </div>
       </section>
 
+      <section id="tab-video" class="panel">
+        <div class="card">
+          <div class="row space">
+            <div>
+              <h2>ویرایش ویدیو</h2>
+              <p class="muted small">جمع‌آوری ورودی، دوبله با آوا، تایم‌لاین CapCut و رندر در مرورگر</p>
+            </div>
+            <span id="videoToolsPill" class="pill">در حال بررسی ابزارها…</span>
+          </div>
+          <div class="row video-project-row">
+            <label class="field grow">
+              <span>پروژه</span>
+              <select id="videoProjectSelect"></select>
+            </label>
+            <button id="videoNewProject" class="btn small ghost" type="button">+ پروژه جدید</button>
+            <button id="videoDeleteProject" class="btn small danger" type="button">حذف پروژه</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>ورودی ویدیو</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>آپلود از دستگاه</span>
+              <input id="videoFileInput" type="file" accept="video/*,.mkv" />
+            </label>
+          </div>
+          <div class="row">
+            <label class="field grow">
+              <span>یا لینک یوتیوب</span>
+              <input id="youtubeUrl" type="text" dir="ltr" placeholder="https://youtu.be/VIDEO_ID" />
+            </label>
+            <label class="field grow">
+              <span>کیفیت دانلود</span>
+              <select id="youtubeFormat">
+                <option value="">در حال دریافت کیفیت‌ها…</option>
+              </select>
+            </label>
+            <button id="importYoutube" class="btn" type="button">دانلود از یوتیوب</button>
+          </div>
+          <p id="youtubeHint" class="muted small"></p>
+          <details id="youtubeCookiesBox" class="cookies-box">
+            <summary>کوکی‌های یوتیوب (برای خطای «Sign in to confirm…»)</summary>
+            <label class="field">
+              <span>محتوای cookies.txt</span>
+              <textarea id="youtubeCookiesText" rows="3" placeholder="# Netscape HTTP Cookie File"></textarea>
+            </label>
+            <div class="row">
+              <label class="field grow">
+                <span>یا فایل cookies.txt</span>
+                <input id="youtubeCookiesFile" type="file" accept=".txt,text/plain" />
+              </label>
+              <button id="saveYoutubeCookies" class="btn" type="button">ذخیره کوکی‌ها</button>
+              <button id="clearYoutubeCookies" class="btn ghost" type="button">حذف کوکی‌ها</button>
+            </div>
+            <p id="youtubeCookiesStatus" class="muted small"></p>
+          </details>
+          <div class="progress hidden" id="importProgress"><div></div></div>
+          <p id="importStatus" class="muted small"></p>
+        </div>
+
+        <div class="card">
+          <h2>پیش‌نمایش</h2>
+          <video id="videoPreview" controls playsinline preload="metadata"></video>
+          <audio id="audioPreview" controls></audio>
+          <p id="previewMeta" class="muted small"></p>
+        </div>
+
+        <div class="card">
+          <h2>زیرنویس</h2>
+          <label class="field">
+            <span>فایل SRT / VTT</span>
+            <input id="videoSrtFile" type="file" accept=".srt,.vtt,text/plain" />
+          </label>
+          <label class="field">
+            <span>یا متن زیرنویس را اینجا بچسبان</span>
+            <textarea id="videoSrtText" rows="5" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;سلام دنیا"></textarea>
+          </label>
+          <div class="row">
+            <label class="field small">
+              <span>سبک ترجمه</span>
+              <select id="videoSrtStyle">
+                <option value="colloquial">فارسی عامیانه</option>
+                <option value="formal">فارسی رسمی</option>
+              </select>
+            </label>
+            <button id="saveSrt" class="btn" type="button">ذخیره زیرنویس</button>
+            <button id="translateSrt" class="btn ghost" type="button">ترجمه به فارسی با آوا</button>
+          </div>
+          <p id="srtStatus" class="muted small"></p>
+        </div>
+
+        <div class="card">
+          <h2>صدا و دوبله</h2>
+          <div class="row">
+            <button id="generateAudio" class="btn primary" type="button">ساخت صدا از زیرنویس با آوا</button>
+            <label class="field grow">
+              <span>یا فایل صوتی آماده</span>
+              <input id="videoAudioFile" type="file" accept="audio/*" />
+            </label>
+          </div>
+          <div class="progress hidden" id="audioProgress"><div></div></div>
+          <p id="audioStatus" class="muted small"></p>
+        </div>
+
+        <div class="card">
+          <h2>تایم‌لاین</h2>
+          <div class="row">
+            <button id="buildDraft" class="btn primary" type="button">ساخت درفت از ورودی‌ها</button>
+            <button id="reloadDraft" class="btn ghost" type="button">بازخوانی</button>
+            <label class="check">
+              <input id="muteOriginal" type="checkbox" checked />
+              <span>قطع صدای اصلی ویدیو</span>
+            </label>
+          </div>
+          <div id="timelineList" class="timeline-list"></div>
+          <p id="draftStatus" class="muted small"></p>
+        </div>
+
+        <div class="card">
+          <h2>رندر</h2>
+          <div class="row">
+            <label class="field small">
+              <span>کیفیت</span>
+              <select id="renderQuality">
+                <option value="480">۴۸۰p</option>
+                <option value="720">۷۲۰p</option>
+                <option value="1080" selected>۱۰۸۰p</option>
+              </select>
+            </label>
+            <label class="field small">
+              <span>بیت‌ریت</span>
+              <select id="renderBitrate">
+                <option value="1500000">۱.۵ Mbps · کم‌حجم</option>
+                <option value="4000000">۴ Mbps · متوسط</option>
+                <option value="6000000" selected>۶ Mbps · خوب</option>
+                <option value="12000000">۱۲ Mbps · بالا</option>
+                <option value="20000000">۲۰ Mbps · حداکثر</option>
+              </select>
+            </label>
+            <label class="check">
+              <input id="burnSubtitles" type="checkbox" checked />
+              <span>سوزاندن زیرنویس روی ویدیو</span>
+            </label>
+            <button id="renderVideo" class="btn primary" type="button">رندر و ساخت MP4</button>
+            <button id="cancelRender" class="btn ghost hidden" type="button">توقف</button>
+          </div>
+          <div class="progress hidden" id="renderProgress"><div></div></div>
+          <p id="renderStatus" class="muted small"></p>
+          <video id="renderOutput" class="hidden" controls playsinline></video>
+        </div>
+      </section>
+
       <section id="tab-jobs" class="panel">
         <div class="split">
           <div class="card list-card">
@@ -252,6 +406,14 @@
             <li>در تب <b>تولید صوت</b> فایل SRT را بارگذاری (یا متنش را بچسبان) و «ساخت صوت» را بزن.</li>
             <li>در تب <b>کارها</b> پیشرفت، خطاها و لاگ‌ها را ببین و فایل WAV نهایی را دانلود کن.</li>
           </ol>
+          <h3>ویرایش ویدیو</h3>
+          <ol>
+            <li>یک پروژه بساز (یا انتخاب کن) و ویدیو را آپلود کن یا لینک یوتیوب بده.</li>
+            <li>زیرنویس را بارگذاری یا با آوا به فارسی ترجمه کن.</li>
+            <li>با «ساخت صدا از زیرنویس» دوبله بساز، یا فایل صوتی آماده را آپلود کن.</li>
+            <li>در «تایم‌لاین» درفت CapCut را بساز؛ هر ترک را می‌توانی تنظیم یا حذف کنی.</li>
+            <li>در «رندر» با WebCodecs در مرورگر کدگذاری و MP4 نهایی ساخته می‌شود.</li>
+          </ol>
           <h3>برای ایجنت‌ها</h3>
           <p>همهٔ همین قابلیت‌ها از طریق API JSON هم در دسترس است. نقطهٔ شروع <code>/api</code> و قرارداد کامل <code>/openapi.json</code> است. راهنمای کامل ایجنت‌ها در فایل <code>docs/AGENT_GUIDE.md</code> داخل ریپو قرار دارد.</p>
           <pre class="code">curl -s http://127.0.0.1:8899/api/health
@@ -270,5 +432,6 @@ jq -Rs '{srt: ., name: "demo"}' demo.srt \
 
     <div id="toast" class="toast hidden" role="status"></div>
     <script src="/assets/app.js"></script>
+    <script src="/assets/video.js?v=3"></script>
   </body>
 </html>

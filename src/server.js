@@ -19,6 +19,7 @@ import { MockTtsProvider } from './mock.js'
 import { extractSubtitles } from './youtube.js'
 import { loadDshProviders } from './dshProviders.js'
 import { TRANSLATE_STYLES, discoverDshModels, translateSrt } from './translate.js'
+import { VideoStore, videoRoutes } from './video.js'
 
 const VERSION = '0.1.0'
 const BODY_LIMIT = 20 * 1024 * 1024
@@ -71,6 +72,7 @@ const sendBinary = (
   fileName,
   requestId,
   disposition = 'attachment',
+  extraHeaders = {},
 ) => {
   response.writeHead(status, {
     'content-type': contentType,
@@ -80,6 +82,7 @@ const sendBinary = (
       : {}),
     'x-request-id': requestId,
     'access-control-allow-origin': '*',
+    ...extraHeaders,
   })
   response.end(buffer)
 }
@@ -110,13 +113,21 @@ export function createHandler({
   jobs,
   startedAt = Date.now(),
   publicDir = fileURLToPath(new URL('../public/', import.meta.url)),
+  videoStore = new VideoStore({ dataDir: store.dataDir }),
 }) {
   const discovery = new ModelDiscovery({ keyPool: jobs.keyPool() })
   const staticFile = async (relative, contentType) => {
     try {
       const buffer = await readFile(join(publicDir, relative))
       return {
-        raw: { buffer, contentType, fileName: relative, disposition: 'inline' },
+        raw: {
+          buffer,
+          contentType,
+          fileName: relative,
+          disposition: 'inline',
+          // the console is edited in place; a cached bundle hides new code
+          headers: { 'cache-control': 'no-store' },
+        },
       }
     } catch (error) {
       if (error.code === 'ENOENT') {
@@ -146,6 +157,11 @@ export function createHandler({
       method: 'GET',
       path: /^\/assets\/fonts\/Vazirmatn\.woff2$/,
       handler: () => staticFile('fonts/Vazirmatn.woff2', 'font/woff2'),
+    },
+    {
+      method: 'GET',
+      path: /^\/assets\/video\.js$/,
+      handler: () => staticFile('video.js', 'text/javascript; charset=utf-8'),
     },
     {
       method: 'GET',
@@ -180,6 +196,19 @@ export function createHandler({
           'POST /api/subtitles/extract',
           'POST /api/translate',
           'GET /api/dsh/providers',
+          'GET /api/video/system',
+          'GET|POST /api/video/projects',
+          'GET|DELETE /api/video/projects/{id}',
+          'POST /api/video/projects/{id}/media/{video|audio|subtitles}',
+          'GET /api/video/projects/{id}/media/{video|audio|subtitles}',
+          'POST /api/video/projects/{id}/youtube',
+          'POST /api/video/youtube/formats',
+          'POST|GET /api/video/projects/{id}/draft',
+          'POST /api/video/projects/{id}/draft/command',
+          'POST /api/video/projects/{id}/render',
+          'GET /api/video/projects/{id}/renders/{file}',
+          'POST /api/video/projects/{id}/subtitles',
+          'GET /api/video/tasks/{id}',
         ],
       }),
     },
@@ -573,6 +602,7 @@ export function createHandler({
         }
       },
     },
+    ...videoRoutes({ videoStore }),
   ]
 
   return async function handle(request, response) {
@@ -616,7 +646,7 @@ export function createHandler({
     try {
       const match = route.path.exec(path)
       const body =
-        request.method === 'GET' || request.method === 'DELETE'
+        request.method === 'GET' || request.method === 'DELETE' || route.streamBody
           ? {}
           : await readJsonBody(request)
       const result = await route.handler({
@@ -624,7 +654,10 @@ export function createHandler({
         query: url.searchParams,
         body,
         origin,
+        request,
+        response,
       })
+      if (result?.handled) return
       const status = result?.statusCode ?? 200
       if (result?.raw) {
         sendBinary(
@@ -635,6 +668,7 @@ export function createHandler({
           result.raw.fileName,
           requestId,
           result.raw.disposition,
+          result.raw.headers,
         )
       } else {
         const payload = result?.body ?? result
@@ -675,7 +709,9 @@ export async function startServer({
   await store.load()
   const jobs = new JobManager({ store, dataDir })
   await jobs.load()
-  const handler = createHandler({ store, jobs, startedAt })
+  const videoStore = new VideoStore({ dataDir })
+  await videoStore.load()
+  const handler = createHandler({ store, jobs, startedAt, videoStore })
   const server = createServer(handler)
   await new Promise((resolve, reject) => {
     server.once('error', reject)

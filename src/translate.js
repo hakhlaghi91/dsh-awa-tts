@@ -188,7 +188,7 @@ const translateGroupWithDshModel = async ({
       `Environment variable ${envName} is not set.`,
       {
         setting: 'dshApiKeyEnv',
-        hint: `Export ${envName} in the server environment, or store the key in the Awa key store and use the Gemini method.`,
+        hint: `Export ${envName} in the server environment, or use the Gemini method with a key in Awa's store. If the server was started outside the dsh-awa-tts plugin, restart it from the Plugins card so DSH provider credentials are shared.`,
       },
     )
   }
