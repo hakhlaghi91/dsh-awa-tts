@@ -235,7 +235,8 @@ curl -s -X POST $BASE/api/translate -H 'content-type: application/json' \
 - `method: "auto"` falls back to yt-dlp and reports the fallback in `warning`.
 - Translation methods: `gemini` (the project's rotating keys, model from
   `translateModel`) or `dsh` (an OpenAI-compatible endpoint configured by
-  `dshModelBaseUrl`, `dshModelName` and the key in `dshApiKeyEnv`).
+  `dshModelBaseUrl`, `dshModelName` and the key in `dshApiKeyEnv`; a
+  loopback endpoint needs no key). `GET /api/models?source=dsh` lists its models.
 - The output SRT keeps every source cue index and timestamp; only the text is
   translated.
 

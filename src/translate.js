@@ -114,14 +114,65 @@ const translateGroupWithGemini = async ({
   return { text: result.text, model: result.model, keyId: result.keyId }
 }
 
+const isLoopback = (url) =>
+  /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(url)
+
+/** List models from the DSH-model endpoint (OpenAI-compatible /models). */
+export async function discoverDshModels({
+  settings,
+  fetchImpl = globalThis.fetch,
+  signal,
+}) {
+  const base = String(settings.dshModelBaseUrl ?? '').trim().replace(/\/+$/, '')
+  if (!base) {
+    throw new AwaError(
+      'DSH_MODEL_NOT_CONFIGURED',
+      'dshModelBaseUrl is empty.',
+      { setting: 'dshModelBaseUrl' },
+    )
+  }
+  const envName = String(settings.dshApiKeyEnv ?? 'SUBQ_API_KEY').trim()
+  const apiKey = process.env[envName] ?? ''
+  const headers = apiKey ? { authorization: `Bearer ${apiKey}` } : {}
+  const timeout = AbortSignal.timeout(15000)
+  let response
+  try {
+    response = await fetchImpl(`${base}/models`, {
+      headers,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+  } catch (error) {
+    throw new AwaError('DSH_MODEL_ERROR', 'Could not reach the DSH model endpoint.', {
+      cause: error instanceof Error ? error.message : String(error),
+      baseUrl: base,
+    })
+  }
+  const text = await response.text()
+  if (!response.ok) {
+    let message = text.slice(0, 500)
+    try { message = JSON.parse(text)?.error?.message ?? message } catch {}
+    throw new AwaError('DSH_MODEL_ERROR', `Listing models failed with HTTP ${response.status}.`, { status: response.status, message, baseUrl: base })
+  }
+  let data
+  try { data = JSON.parse(text) } catch {
+    throw new AwaError('DSH_MODEL_ERROR', 'The DSH model endpoint returned invalid JSON.')
+  }
+  const models = (data?.data ?? data?.models ?? [])
+    .map((item) => (typeof item === 'string' ? item : item?.id))
+    .filter(Boolean)
+  return { baseUrl: base, modelCount: models.length, models }
+}
+
 const translateGroupWithDshModel = async ({
   cues,
   style,
   settings,
   fetchImpl,
   signal,
+  model,
 }) => {
   const base = String(settings.dshModelBaseUrl ?? '').trim().replace(/\/+$/, '')
+  const effectiveModel = model ?? settings.dshModelName
   const envName = String(settings.dshApiKeyEnv ?? 'SUBQ_API_KEY').trim()
   const apiKey = process.env[envName] ?? ''
   if (!base) {
@@ -131,7 +182,7 @@ const translateGroupWithDshModel = async ({
       { setting: 'dshModelBaseUrl', hint: 'Set it to the OpenAI-compatible endpoint of your DSH model provider.' },
     )
   }
-  if (!apiKey) {
+  if (!apiKey && !isLoopback(base)) {
     throw new AwaError(
       'DSH_MODEL_NOT_CONFIGURED',
       `Environment variable ${envName} is not set.`,
@@ -158,10 +209,10 @@ const translateGroupWithDshModel = async ({
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${apiKey}`,
+        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
       },
       body: JSON.stringify({
-        model: settings.dshModelName,
+        model: effectiveModel,
         temperature: 0.3,
         messages: [{ role: 'user', content: buildPrompt(cues, style) }],
       }),
@@ -205,7 +256,7 @@ const translateGroupWithDshModel = async ({
       model: settings.dshModelName,
     })
   }
-  return { text: output, model: settings.dshModelName, keyId: null }
+  return { text: output, model: effectiveModel, keyId: null }
 }
 
 /**
@@ -247,7 +298,7 @@ export async function translateSrt({
     const expected = new Set(group.map((cue) => cue.index))
     const result =
       method === 'dsh'
-        ? await translateGroupWithDshModel({ cues: group, style, settings, fetchImpl, signal })
+        ? await translateGroupWithDshModel({ cues: group, style, settings, fetchImpl, signal, model })
         : await translateGroupWithGemini({
             cues: group,
             style,

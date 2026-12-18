@@ -368,9 +368,10 @@ curl -s -X POST $BASE/api/translate -H 'content-type: application/json' \
 ```
 
 - `method: "gemini"` uses the rotating project keys and `translateModel`.
-- `method: "dsh"` uses an OpenAI-compatible endpoint (`dshModelBaseUrl`,
-  `dshModelName`) with the key from the environment variable named by
-  `dshApiKeyEnv`.
+- `method: "dsh"` uses an OpenAI-compatible endpoint (`dshModelBaseUrl`)
+  with `model` (or `dshModelName`) and the key from the environment variable
+  named by `dshApiKeyEnv`. Loopback endpoints (127.0.0.1/localhost) may omit
+  the key. `GET /api/models?source=dsh` lists the model ids that endpoint serves.
 - `style`: `colloquial` (default) or `formal`.
 - `model` overrides the selected model for this call.
 - Invalid or incomplete model output fails with `TRANSLATION_ERROR`; missing

@@ -837,6 +837,20 @@ $('#translateMethod').addEventListener('change', refreshTranslateModelOptions)
 
 $('#loadModels').addEventListener('click', async () => {
   try {
+    if ($('#translateMethod').value === 'dsh') {
+      const response = await api('GET', '/api/models?source=dsh')
+      const select = $('#translateModel')
+      select.innerHTML = response.models
+        .map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`)
+        .join('')
+      toast(
+        response.models.length
+          ? `${response.models.length} مدل از ${response.baseUrl} بارگذاری شد`
+          : `هیچ مدلی روی ${response.baseUrl} پیدا نشد`,
+        response.models.length ? 'ok' : 'bad',
+      )
+      return
+    }
     const response = await api('GET', '/api/models?refresh=1')
     state.catalog.textModels = response.textModels
     refreshTranslateModelOptions()

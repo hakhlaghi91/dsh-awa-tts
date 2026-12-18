@@ -17,7 +17,7 @@ import { encodeWav } from './audio.js'
 import { GeminiTtsProvider } from './gemini.js'
 import { MockTtsProvider } from './mock.js'
 import { extractSubtitles } from './youtube.js'
-import { TRANSLATE_STYLES, translateSrt } from './translate.js'
+import { TRANSLATE_STYLES, discoverDshModels, translateSrt } from './translate.js'
 
 const VERSION = '0.1.0'
 const BODY_LIMIT = 20 * 1024 * 1024
@@ -415,13 +415,22 @@ export function createHandler({
     {
       method: 'GET',
       path: /^\/api\/models$/,
-      handler: async ({ query }) => ({
-        ok: true,
-        ...(await discovery.list({
-          refresh: query.get('refresh') === '1',
-          settings: store.get(),
-        })),
-      }),
+      handler: async ({ query }) => {
+        if (query.get('source') === 'dsh') {
+          return {
+            ok: true,
+            source: 'dsh',
+            ...(await discoverDshModels({ settings: store.get() })),
+          }
+        }
+        return {
+          ok: true,
+          ...(await discovery.list({
+            refresh: query.get('refresh') === '1',
+            settings: store.get(),
+          })),
+        }
+      },
     },
     {
       method: 'POST',

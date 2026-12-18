@@ -6,6 +6,7 @@ import test from 'node:test'
 import { KeyPool } from '../src/keys.js'
 import { SettingsStore } from '../src/settings.js'
 import {
+  discoverDshModels,
   groupCues,
   parseTranslationOutput,
   translateSrt,
@@ -153,4 +154,58 @@ test('reports a missing DSH endpoint key clearly', async () => {
     }),
     (error) => error.code === 'DSH_MODEL_NOT_CONFIGURED',
   )
+})
+
+test('DSH method honors a per-call model and needs no key on loopback', async () => {
+  delete process.env.AWA_TEST_DSH_KEY
+  const localSettings = { ...settings, dshModelBaseUrl: 'http://127.0.0.1:9999/v1' }
+  const fetchImpl = async (url, init) => {
+    assert.equal(url, 'http://127.0.0.1:9999/v1/chat/completions')
+    assert.equal(init.headers.authorization, undefined)
+    assert.equal(JSON.parse(init.body).model, 'chosen-model')
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: async () =>
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  cues: [
+                    { index: 1, text: 'سلام دنیا.' },
+                    { index: 2, text: 'چطوری؟' },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+    }
+  }
+  const result = await translateSrt({
+    srt: SRT,
+    settings: localSettings,
+    method: 'dsh',
+    model: 'chosen-model',
+    fetchImpl,
+  })
+  assert.equal(result.model, 'chosen-model')
+})
+
+test('lists models from the DSH endpoint', async () => {
+  const fetchImpl = async (url) => {
+    assert.equal(url, 'https://dsh.test/v1/models')
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: async () =>
+        JSON.stringify({ data: [{ id: 'model-a' }, { id: 'model-b' }] }),
+    }
+  }
+  const result = await discoverDshModels({ settings, fetchImpl })
+  assert.deepEqual(result.models, ['model-a', 'model-b'])
+  assert.equal(result.baseUrl, 'https://dsh.test/v1')
 })

@@ -44,7 +44,10 @@ export function buildOpenApi({ version, url }) {
       '/api/models': {
         get: {
           summary: 'Discover Gemini TTS and text models (cached)',
-          parameters: [{ name: 'refresh', in: 'query', schema: { type: 'string', enum: ['1'] } }],
+          parameters: [
+            { name: 'refresh', in: 'query', schema: { type: 'string', enum: ['1'] } },
+            { name: 'source', in: 'query', schema: { type: 'string', enum: ['gemini', 'dsh'] } },
+          ],
           responses: { 200: ok('Model catalog') },
         },
       },
