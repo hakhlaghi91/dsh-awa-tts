@@ -416,6 +416,12 @@ const cookieArgs = async (videoStore) => {
 
 const isBotCheck = (text) => /sign in to confirm|not a bot|confirm you.{0,3}re not a bot/i.test(text)
 
+/** yt-dlp settings that make YouTube work here: current binary, JS runtime and cookies. */
+export const storedYoutubeArgs = async (videoStore) => ({
+  ytdlpBinary: 'yt-dlp',
+  ytdlpExtraArgs: [...(await ytdlpCompatFlags()), ...(await cookieArgs(videoStore))],
+})
+
 const requireYoutubeUrl = (value) => {
   const url = String(value ?? '').trim()
   if (!YOUTUBE_URL.test(url)) {
@@ -922,10 +928,8 @@ export function videoRoutes({ videoStore }) {
           url: String(body.url ?? ''),
           method: body.method ?? 'auto',
           settings: {
-            // the same yt-dlp options the download path uses: current binary,
-            // Node as the JS runtime and the stored cookies
-            ytdlpBinary: 'yt-dlp',
-            ytdlpExtraArgs: [...(await ytdlpCompatFlags()), ...(await cookieArgs(videoStore))],
+            // the same yt-dlp options the download path uses
+            ...(await storedYoutubeArgs(videoStore)),
             ...(body.language ? { subtitleLanguage: body.language } : {}),
           },
         })

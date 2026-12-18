@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,7 +19,7 @@ import { MockTtsProvider } from './mock.js'
 import { extractSubtitles } from './youtube.js'
 import { loadDshProviders } from './dshProviders.js'
 import { TRANSLATE_STYLES, discoverDshModels, translateSrt } from './translate.js'
-import { VideoStore, videoRoutes } from './video.js'
+import { VideoStore, storedYoutubeArgs, videoRoutes } from './video.js'
 
 const VERSION = '0.1.0'
 const BODY_LIMIT = 20 * 1024 * 1024
@@ -514,6 +514,11 @@ export function createHandler({
         }
         const overrides = { ...(body.settings ?? {}) }
         if (body.language) overrides.subtitleLanguage = body.language
+        // Reuse the yt-dlp cookies saved by the video editor: anonymous
+        // requests are often blocked by YouTube's bot check.
+        if (!overrides.ytdlpBinary && (await stat(videoStore.cookiesPath).catch(() => null))) {
+          Object.assign(overrides, await storedYoutubeArgs(videoStore))
+        }
         const settings = mergeSettings(store.get(), overrides)
         const result = await extractSubtitles({
           url: body.url.trim(),
