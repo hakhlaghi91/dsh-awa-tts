@@ -241,6 +241,8 @@ curl -s -X POST $BASE/api/translate -H 'content-type: application/json' \
   loopback endpoint needs no key). `GET /api/models?source=dsh` lists its models.
 - The output SRT keeps every source cue index and timestamp; only the text is
   translated.
+- `GET /api/dsh/providers` lists every provider configured in the DSH profile,
+  including Google's native models (served through the Gemini path).
 
 ## CLI
 

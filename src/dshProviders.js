@@ -45,15 +45,22 @@ export function extractDshProviders(yamlText) {
       return
     }
     if (!node || typeof node !== 'object') return
-    if (typeof node.baseURL === 'string' && Array.isArray(node.models)) {
+    if (Array.isArray(node.models) && node.models.length > 0) {
       const id = String(parentKey ?? node.name ?? 'provider')
       const entry = providers.get(id) ?? {
         id,
-        baseUrl: node.baseURL,
+        baseUrl: null,
         apiKeyEnv: null,
+        transport: 'native',
         models: new Set(),
       }
-      entry.baseUrl = node.baseURL
+      if (typeof node.baseURL === 'string') {
+        entry.baseUrl = node.baseURL
+        entry.transport = 'openai-compatible'
+      } else if (id === 'google') {
+        // Google's native Gemini API, not an OpenAI-compatible endpoint.
+        entry.transport = 'gemini-native'
+      }
       if (typeof node.apiKeyEnv === 'string') entry.apiKeyEnv = node.apiKeyEnv
       for (const model of node.models) {
         const modelId = typeof model === 'string' ? model : model?.id
@@ -94,6 +101,10 @@ export async function loadDshProviders({ settings = {}, env = process.env } = {}
       } else {
         existing.models = [...new Set([...existing.models, ...provider.models])]
         existing.apiKeyEnv ??= provider.apiKeyEnv
+        if (!existing.baseUrl && provider.baseUrl) {
+          existing.baseUrl = provider.baseUrl
+          existing.transport = provider.transport
+        }
       }
     }
   }

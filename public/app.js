@@ -791,27 +791,48 @@ const refreshTranslateModelOptions = () => {
     fillTextModelSelect(select, state.settings.translateModel)
     return
   }
-  const providers = state.dshProviders?.providers ?? []
+  const providers = (state.dshProviders?.providers ?? []).filter(
+    (provider) => provider.baseUrl || provider.transport === 'gemini-native',
+  )
   if (providers.length === 0) {
     const model = state.settings.dshModelName ?? 'subq-savant-1.4'
-    select.innerHTML = `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`
+    select.innerHTML = `<option value="${escapeHtml(`openai-compatible||${model}`)}">${escapeHtml(model)}</option>`
     return
+  }
+  const optionFor = (provider, model) => {
+    const transport =
+      provider.transport === 'gemini-native'
+        ? 'gemini-native'
+        : provider.baseUrl
+          ? 'openai-compatible'
+          : 'native'
+    const value = [transport, provider.baseUrl ?? '', model].join('|')
+    return `<option value="${escapeHtml(value)}">${escapeHtml(model)}</option>`
+  }
+  const labelFor = (provider) => {
+    const parts = [provider.id]
+    if (provider.baseUrl) parts.push(provider.baseUrl)
+    if (provider.transport === 'gemini-native') parts.push('Gemini API · کلیدهای آوا')
+    else if (provider.apiKeyEnv) parts.push(`کلید: ${provider.apiKeyEnv}`)
+    return parts.join(' · ')
   }
   select.innerHTML = providers
     .map(
       (provider) => `
-        <optgroup label="${escapeHtml(provider.id)} · ${escapeHtml(provider.baseUrl)}${provider.apiKeyEnv ? ' · کلید: ' + escapeHtml(provider.apiKeyEnv) : ''}">
-          ${provider.models
-            .map(
-              (model) =>
-                `<option value="${escapeHtml(`${provider.baseUrl}|${model}`)}">${escapeHtml(model)}</option>`,
-            )
-            .join('')}
+        <optgroup label="${escapeHtml(labelFor(provider))}">
+          ${provider.models.map((model) => optionFor(provider, model)).join('')}
         </optgroup>`,
     )
     .join('')
-  const wanted = `${state.settings.dshModelBaseUrl}|${state.settings.dshModelName}`
-  if ([...select.options].some((option) => option.value === wanted)) select.value = wanted
+  const wantedModel = state.settings.dshModelName
+  const wanted = [...select.options].find((option) => {
+    const [transport, baseUrl, model] = option.value.split('|')
+    return (
+      model === wantedModel &&
+      (transport === 'gemini-native' || baseUrl === state.settings.dshModelBaseUrl)
+    )
+  })
+  if (wanted) select.value = wanted.value
 }
 
 async function loadDshProviders({ notify = false } = {}) {
@@ -919,18 +940,24 @@ $('#translateSrt').addEventListener('click', async () => {
   button.disabled = true
   $('#translateStatus').textContent = 'در حال ترجمه…'
   try {
-    const method = $('#translateMethod').value
+    const selectedMethod = $('#translateMethod').value
     const selected = $('#translateModel').value
+    let method = selectedMethod
     let model = selected || undefined
     const settingsOverride = {
       translateBatchChars:
         Number($('#translateBatchChars').value) ||
         state.settings?.translateBatchChars,
     }
-    if (method === 'dsh' && selected.includes('|')) {
-      const separator = selected.lastIndexOf('|')
-      settingsOverride.dshModelBaseUrl = selected.slice(0, separator)
-      model = selected.slice(separator + 1)
+    if (selectedMethod === 'dsh' && selected.includes('|')) {
+      const [transport, baseUrl, ...modelParts] = selected.split('|')
+      model = modelParts.join('|')
+      if (transport === 'gemini-native') {
+        // Google models speak the native Gemini API; Awa's key pool serves them.
+        method = 'gemini'
+      } else if (transport === 'openai-compatible' && baseUrl) {
+        settingsOverride.dshModelBaseUrl = baseUrl
+      }
     }
     const response = await api('POST', '/api/translate', {
       srt,
