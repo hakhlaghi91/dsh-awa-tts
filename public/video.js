@@ -1348,6 +1348,12 @@ function bindVideoTab() {
     }
   })
   $v('#segApply').addEventListener('click', () => applySegmentEditor())
+  $v('#segCancel').addEventListener('click', () => {
+    videoState.selectedSegmentId = null
+    $v('#segmentEditor').classList.add('hidden')
+    vSet('#segmentEditorStatus', '')
+    renderTimeline(videoState.segments)
+  })
   $v('#segDelete').addEventListener('click', () => removeSelectedSegment())
   $v('#segDuplicate').addEventListener('click', () => duplicateSelectedSegment())
   $v('#segRestyle').addEventListener('click', async () => {
