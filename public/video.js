@@ -688,9 +688,84 @@ function applyZoom(value) {
   renderTimeline(videoState.segments)
 }
 
+/* ---------- pinch to zoom ---------- */
+
+function setupTimelinePinch() {
+  const scroll = $v('#timelineScroll')
+  const inner = $v('#timelineInner')
+  const MIN = 6
+  const MAX = 120
+  let pinch = null
+
+  const spread = (touches) =>
+    Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY)
+
+  const start = (event) => {
+    if (event.touches.length !== 2) return
+    const rect = scroll.getBoundingClientRect()
+    const centerX = (event.touches[0].clientX + event.touches[1].clientX) / 2
+    pinch = {
+      startDistance: Math.max(1, spread(event.touches)),
+      startPps: videoState.pps,
+      pps: videoState.pps,
+      anchorTime: (centerX - rect.left + scroll.scrollLeft) / videoState.pps,
+      anchorScreenX: centerX - rect.left,
+    }
+    videoState.pinching = true
+    inner.style.transformOrigin = '0 0'
+    videoState.suppressClick = Date.now() + 800
+  }
+
+  const move = (event) => {
+    if (!pinch || event.touches.length !== 2) return
+    event.preventDefault()
+    const factor = spread(event.touches) / pinch.startDistance
+    const pps = Math.min(MAX, Math.max(MIN, pinch.startPps * factor))
+    pinch.pps = pps
+    inner.style.transform = `scale(${(pps / pinch.startPps).toFixed(4)})`
+  }
+
+  const end = () => {
+    if (!pinch) return
+    const pps = pinch.pps
+    inner.style.transform = ''
+    videoState.pps = pps
+    $v('#timelineZoom').value = String(zoomToSlider(pps))
+    renderTimeline(videoState.segments)
+    scroll.scrollLeft = Math.max(0, pinch.anchorTime * pps - pinch.anchorScreenX)
+    pinch = null
+    videoState.pinching = false
+    videoState.suppressClick = Date.now() + 400
+  }
+
+  scroll.addEventListener('touchstart', start, { passive: true })
+  scroll.addEventListener('touchmove', move, { passive: false })
+  scroll.addEventListener('touchend', end, { passive: true })
+  scroll.addEventListener('touchcancel', end, { passive: true })
+
+  // desktop convenience: ctrl + wheel zooms around the cursor
+  scroll.addEventListener(
+    'wheel',
+    (event) => {
+      if (!event.ctrlKey) return
+      event.preventDefault()
+      const rect = scroll.getBoundingClientRect()
+      const centerX = event.clientX - rect.left
+      const anchorTime = (centerX + scroll.scrollLeft) / videoState.pps
+      const pps = Math.min(MAX, Math.max(MIN, videoState.pps * Math.exp(-event.deltaY * 0.002)))
+      videoState.pps = pps
+      $v('#timelineZoom').value = String(zoomToSlider(pps))
+      renderTimeline(videoState.segments)
+      scroll.scrollLeft = Math.max(0, anchorTime * pps - centerX)
+    },
+    { passive: false },
+  )
+}
+
 /* ---------- timeline drag / trim ---------- */
 
 function beginTimelineDrag(event) {
+  if (videoState.pinching) return
   const block = event.target.closest('.timeline-block')
   if (!block) {
     const track = event.target.closest('.timeline-track')
@@ -716,6 +791,7 @@ function beginTimelineDrag(event) {
   videoState.drag = state
   block.classList.add('dragging')
   const onMove = (moveEvent) => {
+    if (videoState.pinching) return
     const delta = moveEvent.clientX - state.startX
     if (Math.abs(delta) > 3) state.moved = true
     if (state.mode === 'move') {
@@ -731,6 +807,7 @@ function beginTimelineDrag(event) {
   const onUp = async (upEvent) => {
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
+    if (videoState.pinching) return
     block.classList.remove('dragging')
     videoState.drag = null
     const deltaSeconds = (upEvent.clientX - state.startX) / videoState.pps
@@ -1532,6 +1609,7 @@ function bindVideoTab() {
   })
 
   /* timeline gestures */
+  setupTimelinePinch()
   $v('#timelineScroll').addEventListener('pointerdown', beginTimelineDrag)
   $v('#timelineList').addEventListener('click', (event) => {
     if (Date.now() < (videoState.suppressClick ?? 0)) return
