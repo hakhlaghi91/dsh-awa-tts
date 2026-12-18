@@ -1056,6 +1056,19 @@ $('#downloadPersianSrt').addEventListener('click', () => {
   downloadText(`${fileBaseName()}.fa.srt`, $('#persianSrt').value)
 })
 
+$('#sendToVideo').addEventListener('click', async () => {
+  const srt = $('#persianSrt').value.trim() || $('#sourceSrt').value.trim()
+  if (!srt) {
+    toast('اول زیرنویس را بساز یا بارگذاری کن', 'bad')
+    return
+  }
+  try {
+    await window.sendSrtToVideoEditor?.(srt)
+  } catch (error) {
+    showError(error)
+  }
+})
+
 $('#sendToTts').addEventListener('click', () => {
   const srt = $('#persianSrt').value
   if (!srt.trim()) {

@@ -1750,18 +1750,40 @@ async function addTimelineEffect(action, slug, duration = 3) {
  * Entry point for other tabs: put an audio blob on the video project (creating
  * one when needed) and switch to the studio.
  */
+const ensureVideoProject = async (name) => {
+  if (videoState.projectId) return
+  const created = await api('POST', '/api/video/projects', { name })
+  await refreshProjects(created.project.id)
+}
+
+/** Rebuild the draft from the current inputs so a new track lands on the timeline. */
+const syncDraftFromInputs = async () => {
+  const volume = Number($v('#originalVolume')?.value || 0) / 100
+  await api('POST', `/api/video/projects/${videoState.projectId}/draft`, {
+    originalVolume: volume,
+    audioStart: Number($v('#audioStart')?.value || 0) || 0,
+  })
+  await reloadDraft()
+}
+
 window.attachAudioToVideoEditor = async (blob, fileName = 'dub.wav') => {
-  if (!videoState.projectId) {
-    const created = await api('POST', '/api/video/projects', { name: 'دوبله آوا' })
-    await refreshProjects(created.project.id)
-  }
+  await ensureVideoProject('دوبله آوا')
   const file = new File([blob], fileName, { type: blob.type || 'audio/wav' })
   await uploadMedia('audio', file, { progress: '#audioProgress', status: '#audioStatus' })
   const player = $v('#generatedAudio')
   player.src = `${videoState.project.media.audio.url}?t=${Date.now()}`
   player.classList.remove('hidden')
+  await syncDraftFromInputs()
   switchTab('video')
-  toast('صدا به ویرایشگر ویدیو ارسال شد', 'ok')
+  toast('صدا روی تایم‌لاین قرار گرفت', 'ok')
+}
+
+window.sendSrtToVideoEditor = async (srt) => {
+  await ensureVideoProject('زیرنویس آوا')
+  await saveSubtitles(srt, true)
+  await syncDraftFromInputs()
+  switchTab('video')
+  toast('زیرنویس روی تایم‌لاین قرار گرفت', 'ok')
 }
 
 window.loadVideoTab = async function loadVideoTab() {
