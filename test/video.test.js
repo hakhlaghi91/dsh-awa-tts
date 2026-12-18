@@ -186,6 +186,41 @@ describe('video project API', () => {
     },
   )
 
+  it('stores extra assets and places them on the timeline', async (t) => {
+    if (!ffmpeg) return t.skip('ffmpeg is not installed')
+    const musicPath = join(workDir, 'music.wav')
+    await exec('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=2', musicPath])
+    const uploaded = await upload(
+      `/api/video/projects/${projectId}/assets/audio?filename=music.wav`,
+      musicPath,
+      'audio/wav',
+    )
+    assert.equal(uploaded.status, 200, JSON.stringify(uploaded.json))
+    const assetId = uploaded.json.asset.id
+    assert.ok(assetId)
+
+    const served = await fetch(`${base}/api/video/projects/${projectId}/assets/${assetId}`)
+    assert.equal(served.status, 200)
+
+    const built = await call('POST', `/api/video/projects/${projectId}/draft`, {})
+    assert.equal(built.status, 200, built.text)
+    const placed = await call('POST', `/api/video/projects/${projectId}/action`, {
+      action: 'add-asset',
+      assetId,
+      start: 0,
+    })
+    assert.equal(placed.status, 200, placed.text)
+
+    const draft = await call('GET', `/api/video/projects/${projectId}/draft`)
+    const tracks = draft.json.tracks?.tracks ?? draft.json.tracks ?? []
+    assert.ok(tracks.some((track) => track.type === 'audio'))
+
+    const removed = await call('DELETE', `/api/video/projects/${projectId}/assets/${assetId}`)
+    assert.equal(removed.status, 200)
+    const after = await call('GET', `/api/video/projects/${projectId}`)
+    assert.equal((after.json.project.assets ?? []).length, 0)
+  })
+
   it('lists the shared actions and rejects unknown ones', async () => {
     const list = await call('GET', '/api/video/actions')
     assert.equal(list.status, 200)

@@ -199,6 +199,7 @@ function renderProject() {
   if (project.media?.audio) meta.push(`صدا: ${formatSize(project.media.audio.bytes)}`)
   if (project.media?.subtitles) meta.push(`زیرنویس: ${formatSize(project.media.subtitles.bytes)}`)
   vSet('#previewMeta', meta.join(' · ') || 'هنوز رسانه‌ای وارد نشده است.')
+  renderAssets()
   renderTimeline(videoState.segments)
 }
 
@@ -427,6 +428,52 @@ async function generateAudio() {
     vSetProgress('#audioProgress', 0)
     button.disabled = false
   }
+}
+
+/* ---------- extra media assets ---------- */
+
+function renderAssets() {
+  const container = $v('#assetList')
+  const assets = videoState.project?.assets ?? []
+  if (!assets.length) {
+    container.innerHTML = '<p class="muted small">رسانهٔ اضافی‌ای نیست.</p>'
+    return
+  }
+  const kindLabel = { audio: 'صدا', video: 'ویدیو', image: 'عکس' }
+  container.innerHTML = assets
+    .map(
+      (asset) => `
+      <div class="asset-row" data-id="${escapeHtml(asset.id)}">
+        <div class="asset-info">
+          <b>${escapeHtml(asset.originalName ?? asset.file)}</b>
+          <span class="muted small">${kindLabel[asset.kind] ?? asset.kind} · ${formatSize(asset.bytes)}${asset.duration ? ` · ${formatClock(asset.duration)}` : ''}</span>
+        </div>
+        <div class="asset-actions">
+          <button class="btn small" data-asset-op="add" data-id="${escapeHtml(asset.id)}" type="button">افزودن به تایم‌لاین</button>
+          <button class="btn small danger" data-asset-op="delete" data-id="${escapeHtml(asset.id)}" type="button">حذف</button>
+        </div>
+      </div>`,
+    )
+    .join('')
+}
+
+async function uploadAsset(file) {
+  if (!videoState.projectId) throw new Error('اول یک پروژه بسازید')
+  const kind = file.type.startsWith('audio')
+    ? 'audio'
+    : file.type.startsWith('image')
+      ? 'image'
+      : 'video'
+  vSetProgress('#assetProgress', 0.01)
+  const response = await uploadFile(
+    `/api/video/projects/${videoState.projectId}/assets/${kind}?filename=${encodeURIComponent(file.name)}`,
+    file,
+    (ratio) => vSetProgress('#assetProgress', ratio),
+  )
+  vSetProgress('#assetProgress', 0)
+  videoState.project.assets = response.assets ?? []
+  renderAssets()
+  vSet('#assetStatus', `${file.name} ذخیره شد`)
 }
 
 /* ---------- timeline ---------- */
@@ -1317,6 +1364,39 @@ function bindVideoTab() {
     }
   })
   $v('#importYoutube').addEventListener('click', () => importYoutube())
+  $v('#assetFile').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    try {
+      await uploadAsset(file)
+    } catch (error) {
+      showError(error)
+    } finally {
+      event.target.value = ''
+    }
+  })
+  $v('#assetList').addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-asset-op]')
+    if (!button) return
+    const { assetOp, id } = button.dataset
+    try {
+      if (assetOp === 'add') {
+        await videoAction('add-asset', {
+          assetId: id,
+          start: Number(videoState.playhead.toFixed(2)),
+        })
+        await reloadDraft()
+        toast('به تایم‌لاین اضافه شد', 'ok')
+      } else {
+        await api('DELETE', `/api/video/projects/${videoState.projectId}/assets/${id}`)
+        videoState.project.assets = (videoState.project.assets ?? []).filter((asset) => asset.id !== id)
+        renderAssets()
+        toast('رسانه حذف شد', 'ok')
+      }
+    } catch (error) {
+      showError(error)
+    }
+  })
   let youtubeFormatsTimer = null
   const scheduleYoutubeFormats = () => {
     clearTimeout(youtubeFormatsTimer)

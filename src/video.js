@@ -114,6 +114,13 @@ const MEDIA_KINDS = {
   subtitles: { exts: ['.srt', '.vtt'], fallback: '.srt' },
 }
 
+/** Extra media that can be dropped on the timeline (music, images, extra clips). */
+const ASSET_KINDS = {
+  audio: { exts: ['.wav', '.mp3', '.m4a', '.aac', '.ogg', '.flac'], fallback: '.wav' },
+  video: { exts: ['.mp4', '.mov', '.mkv', '.webm', '.m4v'], fallback: '.mp4' },
+  image: { exts: ['.jpg', '.jpeg', '.png', '.webp', '.bmp'], fallback: '.png' },
+}
+
 /** Human-readable size. */
 export const formatBytes = (bytes) => {
   const value = Number(bytes) || 0
@@ -185,6 +192,7 @@ export class VideoStore {
       media: { video: null, audio: null, subtitles: null },
       draft: null,
       renders: [],
+      assets: [],
       notes: '',
     }
     this.projects.set(id, project)
@@ -724,6 +732,22 @@ export function videoRoutes({ videoStore }) {
   }
 
   const actions = {
+    'add-asset': {
+      description: 'Place an uploaded asset (music, image or extra clip) on the timeline.',
+      params: { assetId: 'string', start: 'seconds', duration: 'seconds (images)' },
+      mutates: true,
+      run: async (project, body) => {
+        const asset = (project.assets ?? []).find((item) => item.id === body.assetId)
+        if (!asset) throw new AwaError('NOT_FOUND', `Asset "${body.assetId}" was not found.`)
+        const file = join(videoStore.dir(project.id), 'media', 'assets', asset.file)
+        const start = String(body.start ?? 0)
+        if (asset.kind === 'audio') {
+          return runCapcut(['add-audio', requireDraft(project), file, start], { cwd: videoStore.dir(project.id) })
+        }
+        const duration = String(body.duration ?? asset.duration ?? 5)
+        return runCapcut(['add-video', requireDraft(project), file, start, duration], { cwd: videoStore.dir(project.id) })
+      },
+    },
     'add-text': {
       description: 'Add one text segment to the draft.',
       params: { start: 'seconds', duration: 'seconds', text: 'string' },
@@ -971,6 +995,75 @@ export function videoRoutes({ videoStore }) {
       handler: async ({ params }) => {
         await videoStore.remove(params[0])
         return { ok: true, removed: params[0] }
+      },
+    },
+    {
+      method: 'POST',
+      path: /^\/api\/video\/projects\/([^/]+)\/assets\/(audio|video|image)$/,
+      streamBody: true,
+      handler: async ({ params, query, request }) => {
+        const project = videoStore.require(params[0])
+        const kind = params[1]
+        const spec = ASSET_KINDS[kind]
+        const original = safeName(query.get('filename'), kind)
+        const ext = extOf(original, spec.fallback)
+        if (!spec.exts.includes(ext)) {
+          throw new AwaError('VALIDATION_ERROR', `Unsupported ${kind} extension "${ext}".`, {
+            allowed: spec.exts,
+          })
+        }
+        const id = `asset_${randomUUID().replaceAll('-', '').slice(0, 10)}`
+        const file = `${id}${ext}`
+        const assetsDir = join(videoStore.dir(project.id), 'media', 'assets')
+        const incoming = join(assetsDir, `.incoming-${file}`)
+        const target = join(assetsDir, file)
+        const bytes = await saveUpload(request, incoming)
+        const probe = await ffprobeJson(incoming).catch(() => null)
+        const stream = (probe?.streams ?? []).find((item) => item.codec_type === (kind === 'audio' ? 'audio' : 'video'))
+        if (!stream) {
+          await rm(incoming, { force: true })
+          throw new AwaError('VALIDATION_ERROR', `The ${kind} file is not readable.`, { field: 'file', bytes })
+        }
+        await rename(incoming, target)
+        const asset = {
+          id,
+          kind,
+          file,
+          originalName: original,
+          bytes,
+          uploadedAt: nowIso(),
+          duration: Number(probe?.format?.duration ?? 0) || null,
+          width: stream.width ?? null,
+          height: stream.height ?? null,
+        }
+        project.assets = [...(project.assets ?? []), asset]
+        await videoStore.save(project)
+        return { ok: true, asset, assets: project.assets }
+      },
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/video\/projects\/([^/]+)\/assets\/([^/]+)$/,
+      handler: async ({ params, request, response }) => {
+        const project = videoStore.require(params[0])
+        const asset = (project.assets ?? []).find((item) => item.id === params[1])
+        if (!asset) throw new AwaError('NOT_FOUND', `Asset "${params[1]}" was not found.`)
+        const file = join(videoStore.dir(project.id), 'media', 'assets', asset.file)
+        await serveFile(request, response, file, contentTypeFor(file))
+        return { handled: true }
+      },
+    },
+    {
+      method: 'DELETE',
+      path: /^\/api\/video\/projects\/([^/]+)\/assets\/([^/]+)$/,
+      handler: async ({ params }) => {
+        const project = videoStore.require(params[0])
+        const asset = (project.assets ?? []).find((item) => item.id === params[1])
+        if (!asset) throw new AwaError('NOT_FOUND', `Asset "${params[1]}" was not found.`)
+        await rm(join(videoStore.dir(project.id), 'media', 'assets', asset.file), { force: true })
+        project.assets = project.assets.filter((item) => item.id !== params[1])
+        await videoStore.save(project)
+        return { ok: true, removed: params[1] }
       },
     },
     {
