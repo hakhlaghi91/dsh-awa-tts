@@ -149,10 +149,17 @@
 
         <div class="card">
           <h2>ترجمهٔ زیرنویس به فارسی</h2>
-          <label class="field">
-            <span>بارگذاری فایل SRT</span>
-            <input id="translateFile" type="file" accept=".srt,.txt,text/plain" />
-          </label>
+          <div class="row">
+            <label class="field grow">
+              <span>بارگذاری فایل SRT</span>
+              <input id="translateFile" type="file" accept=".srt,.txt,text/plain" />
+            </label>
+            <div class="field grow">
+              <span>یا استفاده از زیرنویس استخراج‌شده</span>
+              <button id="useExtractedSrt" class="btn" type="button">انتخاب SRT استخراج‌شده</button>
+            </div>
+          </div>
+          <p id="translateSourceStatus" class="muted small">منبع ترجمه: کادر زیرنویس (استخراج یا آپلود)</p>
           <div class="row">
             <label class="field grow">
               <span>روش ترجمه</span>

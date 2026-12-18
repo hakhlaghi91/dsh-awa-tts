@@ -14,6 +14,7 @@ const state = {
   polling: false,
   detailSignature: null,
   dshProviders: null,
+  extractedSrt: '',
 }
 
 const $ = (selector) => document.querySelector(selector)
@@ -870,6 +871,18 @@ $('#translateFile').addEventListener('change', async (event) => {
   $('#sourceSrt').value = await file.text()
   $('#persianSrt').value = ''
   $('#downloadPersianSrt').disabled = true
+  $('#translateSourceStatus').textContent = `منبع ترجمه: فایل ${file.name}`
+})
+
+$('#useExtractedSrt').addEventListener('click', () => {
+  if (!state.extractedSrt) {
+    toast('هنوز زیرنویسی استخراج نشده است', 'bad')
+    return
+  }
+  $('#sourceSrt').value = state.extractedSrt
+  const lines = state.extractedSrt.trim().split(/\n\n/).length
+  $('#translateSourceStatus').textContent = `منبع ترجمه: SRT استخراج‌شده (${lines} خط)`
+  toast('زیرنویس استخراج‌شده انتخاب شد', 'ok')
 })
 
 $('#extractSrt').addEventListener('click', async () => {
@@ -888,7 +901,9 @@ $('#extractSrt').addEventListener('click', async () => {
       language: $('#ytLanguage').value === 'auto' ? undefined : $('#ytLanguage').value,
     })
     $('#sourceSrt').value = response.srt
+    state.extractedSrt = response.srt
     $('#downloadSourceSrt').disabled = false
+    $('#translateSourceStatus').textContent = `منبع ترجمه: SRT استخراج‌شده (${response.cueCount} خط، ${response.method})`
     $('#extractStatus').textContent = `${response.cueCount} خط · ${response.method}${response.language ? ' · ' + response.language : ''}${response.warning ? ' · ' + response.warning : ''}`
     toast('زیرنویس استخراج شد', 'ok')
   } catch (error) {
