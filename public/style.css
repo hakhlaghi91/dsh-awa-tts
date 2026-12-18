@@ -391,7 +391,7 @@ audio { width: 100%; margin-top: 8px; }
 
 /* ---------- video studio (mobile first) ---------- */
 
-#tab-video { font-size: 12.5px; }
+#tab-video { font-size: 12.5px; overflow-x: hidden; }
 #tab-video .card { padding: 12px; }
 #tab-video h2 { font-size: 0.92rem; }
 #tab-video .field > span { font-size: 0.73rem; }
@@ -411,61 +411,57 @@ audio { width: 100%; margin-top: 8px; }
 .timecode { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.76rem; direction: ltr; }
 .timecode b { color: var(--text); }
 
-.timeline-card { padding-bottom: 6px; }
+.timeline-card { padding-bottom: 6px; overflow: hidden; }
 .timeline-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.timeline-ruler {
-  position: relative;
-  height: 22px;
-  min-width: 100%;
-  border-bottom: 1px solid var(--border);
-  overflow: hidden;
-}
-.ruler-tick {
-  position: absolute;
-  top: 0;
-  font-size: 0.62rem;
-  color: var(--muted);
-  padding-inline-start: 3px;
-  white-space: nowrap;
-  direction: ltr;
-}
-.ruler-tick i { display: block; width: 1px; height: 6px; background: var(--border); }
 
 .timeline-scroll {
   position: relative;
   overflow-x: auto;
   overflow-y: hidden;
+  max-width: 100%;
   touch-action: pan-x;
-  padding-bottom: 6px;
+  padding-bottom: 4px;
+  direction: ltr;
 }
-.timeline-tracks { position: relative; min-width: 100%; }
+.timeline-inner { position: relative; min-width: 100%; }
+.timeline-ruler {
+  position: relative;
+  height: 22px;
+  border-bottom: 1px solid var(--border);
+}
+.ruler-tick {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 0.62rem;
+  color: var(--muted);
+  padding-left: 3px;
+  white-space: nowrap;
+  direction: ltr;
+  transform: translateX(0);
+}
+.ruler-tick i { display: block; width: 1px; height: 6px; background: var(--border); }
+.timeline-tracks { position: relative; }
 .timeline-empty { padding: 12px 4px; }
 
-.timeline-row {
-  display: grid;
-  grid-template-columns: 66px minmax(0, 1fr);
-  gap: 6px;
-  align-items: center;
-  padding: 3px 0;
-}
-.timeline-label {
+.timeline-row { display: block; padding: 4px 0; border-bottom: 1px solid rgba(36, 48, 61, 0.5); }
+.timeline-row-head {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  font-size: 0.68rem;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.66rem;
   color: var(--muted);
-  position: sticky;
-  inset-inline-start: 0;
-  background: var(--bg-elev);
-  z-index: 2;
+  direction: rtl;
+  padding: 0 2px 2px;
 }
 .track-chip { font-size: 0.7rem; }
-.timeline-label.video .track-chip { color: #7fb2ff; }
-.timeline-label.audio .track-chip { color: #6ee7a0; }
-.timeline-label.text .track-chip { color: #ffd479; }
-.timeline-time { direction: ltr; text-align: right; font-size: 0.62rem; }
+.timeline-row-head.video .track-chip { color: #7fb2ff; }
+.timeline-row-head.audio .track-chip { color: #6ee7a0; }
+.timeline-row-head.text .track-chip { color: #ffd479; }
+.timeline-time { direction: ltr; font-size: 0.62rem; }
 
-.timeline-track { position: relative; height: 40px; background: #0b1016; border-radius: 7px; }
+.timeline-track { position: relative; height: 38px; background: #0b1016; border-radius: 7px; }
 .timeline-block {
   position: absolute;
   top: 3px;
@@ -484,7 +480,8 @@ audio { width: 100%; margin-top: 8px; }
 .timeline-row.selected .timeline-block { outline: 2px solid #fff; outline-offset: -2px; }
 .block-label {
   position: absolute;
-  inset-inline: 10px;
+  left: 10px;
+  right: 10px;
   top: 2px;
   font-size: 0.64rem;
   color: #eaf2ff;
@@ -492,6 +489,8 @@ audio { width: 100%; margin-top: 8px; }
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
+  direction: rtl;
+  text-align: right;
   z-index: 2;
 }
 .block-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -503,14 +502,15 @@ audio { width: 100%; margin-top: 8px; }
   z-index: 3;
   background: rgba(255, 255, 255, 0.22);
 }
-.trim-handle.start { inset-inline-start: 0; border-start-start-radius: 6px; border-end-start-radius: 6px; }
-.trim-handle.end { inset-inline-end: 0; border-start-end-radius: 6px; border-end-end-radius: 6px; }
+.trim-handle.start { left: 0; border-start-start-radius: 6px; border-end-start-radius: 6px; }
+.trim-handle.end { right: 0; border-start-end-radius: 6px; border-end-end-radius: 6px; }
 
 .playhead {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 2px;
+  left: 0;
   background: #ff4d6d;
   pointer-events: none;
   z-index: 4;

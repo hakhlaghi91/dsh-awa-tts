@@ -450,6 +450,7 @@ function renderRuler() {
   const width = timelineWidth()
   const duration = timelineDuration()
   ruler.style.width = `${width}px`
+  $v('#timelineInner').style.width = `${width}px`
   const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]
   const step = steps.find((value) => value * videoState.pps >= 64) ?? 600
   const ticks = []
@@ -536,7 +537,7 @@ function renderTimeline(segments) {
       const selected = segment.id === videoState.selectedSegmentId
       return `
         <div class="timeline-row${selected ? ' selected' : ''}" data-id="${escapeHtml(segment.id)}" data-type="${escapeHtml(segment.type)}" data-start="${start}" data-duration="${duration}">
-          <div class="timeline-label ${kind}">
+          <div class="timeline-row-head ${kind}">
             <span class="track-chip">${escapeHtml(KIND_LABEL[segment.type] ?? segment.type)}</span>
             <span class="timeline-time">${formatClock(start)} +${formatClock(duration)}</span>
           </div>
@@ -568,7 +569,7 @@ function renderTimeline(segments) {
 function updatePlayhead() {
   const left = videoState.playhead * videoState.pps
   const playhead = $v('#playhead')
-  if (playhead) playhead.style.insetInlineStart = `${left}px`
+  if (playhead) playhead.style.left = `${left}px`
   vSet('#playheadTime', `${Math.floor(videoState.playhead / 60)}:${(videoState.playhead % 60).toFixed(1).padStart(4, '0')}`)
   const duration = timelineDuration()
   vSet('#videoDuration', `${Math.floor(duration / 60)}:${(duration % 60).toFixed(1).padStart(4, '0')}`)
