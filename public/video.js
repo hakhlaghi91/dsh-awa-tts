@@ -1254,6 +1254,7 @@ async function renderHardware() {
       quality: Number($v('#renderQuality').value),
       bitrate: Number($v('#renderBitrate').value) || undefined,
       fps: Number($v('#renderFps')?.value) || undefined,
+      input: $v('#hwInput')?.value ?? 'file',
       burnSubtitles: $v('#burnSubtitles').checked,
     })
     const task = await pollTask(response.task.id, (current) => {

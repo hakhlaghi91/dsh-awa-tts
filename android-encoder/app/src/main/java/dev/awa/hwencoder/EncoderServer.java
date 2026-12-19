@@ -170,6 +170,10 @@ public final class EncoderServer {
         private int frameSize = 0;
         private long frameIndex = 0;
         private double fps = 30;
+        private java.io.File incomingFile;
+        private java.io.OutputStream incomingStream;
+        private long incomingRemaining = 0;
+        private JSONObject pendingFileJob;
 
         Session(SocketChannel channel) {
             this.channel = channel;
@@ -239,7 +243,17 @@ public final class EncoderServer {
                     }
                     if (!readFully(payload)) break;
                     lastActivityAt = System.currentTimeMillis();
-                    if (isFrame) {
+                    if (!isFrame && incomingStream != null) {
+                        byte[] bytes = new byte[payload.remaining()];
+                        payload.get(bytes);
+                        incomingStream.write(bytes);
+                        incomingRemaining -= bytes.length;
+                        if (incomingRemaining <= 0) {
+                            incomingStream.close();
+                            incomingStream = null;
+                            transcodeFile();
+                        }
+                    } else if (isFrame) {
                         encodeFrame(payload);
                     } else {
                         dispatch(StandardCharsets.UTF_8.decode(payload).toString());
@@ -310,6 +324,18 @@ public final class EncoderServer {
                         break;
                     case "end":
                         end();
+                        break;
+                    case "file-begin":
+                        beginFile(message);
+                        break;
+                    case "file-cancel":
+                        if (incomingStream != null) {
+                            incomingStream.close();
+                            incomingStream = null;
+                            //noinspection ResultOfMethodCallIgnored
+                            incomingFile.delete();
+                        }
+                        event("aborted", null);
                         break;
                     case "selftest":
                         selfTest(message);
@@ -442,6 +468,116 @@ public final class EncoderServer {
             result.put("width", width);
             result.put("height", height);
             writeLine(result.toString());
+        }
+
+        /**
+         * A whole file arrives in chunks; when it is complete the app decodes
+         * and encodes it locally, so only the file crosses the socket.
+         */
+        private void beginFile(JSONObject message) throws Exception {
+            if (!authenticated) {
+                event("error", "say hello first");
+                return;
+            }
+            long bytes = message.getLong("bytes");
+            if (bytes <= 0 || bytes > 4L * 1024 * 1024 * 1024) {
+                event("error", "invalid file size");
+                return;
+            }
+            incomingFile = new java.io.File(cacheDir, "transcode-input-" + System.currentTimeMillis() + ".mp4");
+            incomingStream = new java.io.FileOutputStream(incomingFile);
+            incomingRemaining = bytes;
+            pendingFileJob = message;
+            event("file-accepting", null);
+        }
+
+        private void transcodeFile() throws Exception {
+            JSONObject job = pendingFileJob;
+            pendingFileJob = null;
+            if (job == null) return;
+            final String[] encodeError = {null};
+            final long[] encodedFrames = {0};
+            Thread worker = new Thread(() -> {
+                try {
+                    FileTranscoder transcoder = new FileTranscoder(new FileTranscoder.Listener() {
+                        @Override
+                        public void onProgress(long frames, double speed) {
+                            try {
+                                JSONObject progress = new JSONObject();
+                                progress.put("event", "progress");
+                                progress.put("frames", frames);
+                                progress.put("fps", Math.round(speed * 10) / 10.0);
+                                writeLine(progress.toString());
+                            } catch (Exception ignored) {
+                                // the peer is gone
+                            }
+                        }
+
+                        @Override
+                        public void onInfo(String info) {
+                            listener.onStatus(info);
+                            event("status", info);
+                        }
+                    });
+                    encodedFrames[0] = transcoder.run(
+                            incomingFile,
+                            new java.io.File(cacheDir, "transcode-output-" + System.currentTimeMillis() + ".mp4"),
+                            job.optString("codec", "h264"),
+                            job.optInt("bitrate", 8_000_000),
+                            job.optInt("keyframe", 2),
+                            job.optBoolean("surface", true));
+                } catch (Exception error) {
+                    encodeError[0] = String.valueOf(error.getMessage());
+                }
+            }, "awa-encoder-transcode");
+            worker.start();
+            worker.join(30L * 60L * 1000L);
+            if (worker.isAlive()) {
+                event("error", "transcode timed out");
+                return;
+            }
+            if (encodeError[0] != null) {
+                event("error", "transcode failed: " + encodeError[0]);
+                return;
+            }
+            java.io.File produced = newestTranscodeOutput();
+            if (produced == null) {
+                event("error", "no output file");
+                return;
+            }
+            sendFile(produced, encodedFrames[0]);
+            //noinspection ResultOfMethodCallIgnored
+            produced.delete();
+            //noinspection ResultOfMethodCallIgnored
+            incomingFile.delete();
+        }
+
+        private java.io.File newestTranscodeOutput() {
+            java.io.File[] files = cacheDir.listFiles((dir, name) -> name.startsWith("transcode-output-"));
+            if (files == null || files.length == 0) return null;
+            java.io.File newest = files[0];
+            for (java.io.File file : files) if (file.lastModified() > newest.lastModified()) newest = file;
+            return newest;
+        }
+
+        private void sendFile(java.io.File file, long frames) throws Exception {
+            JSONObject header = new JSONObject();
+            header.put("event", "file");
+            header.put("bytes", file.length());
+            header.put("frames", frames);
+            writeLine(header.toString());
+            java.io.FileInputStream stream = new java.io.FileInputStream(file);
+            try {
+                byte[] chunk = new byte[256 * 1024];
+                int read;
+                while ((read = stream.read(chunk)) > 0) {
+                    ByteBuffer out = ByteBuffer.wrap(chunk, 0, read);
+                    while (out.hasRemaining()) channel.write(out);
+                }
+            } finally {
+                stream.close();
+            }
+            event("done", null);
         }
 
         private void end() throws Exception {

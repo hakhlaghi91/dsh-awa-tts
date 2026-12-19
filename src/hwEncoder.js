@@ -10,13 +10,29 @@
  */
 
 import { spawn } from 'node:child_process'
-import { createWriteStream } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import net from 'node:net'
 import { AwaError } from './errors.js'
 
 const CONNECT_TIMEOUT_MS = 5000
+
+/** Run FFmpeg and reject with its stderr tail when it fails. */
+function runFfmpeg(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', args)
+    let error = ''
+    child.stderr.on('data', (chunk) => {
+      error += String(chunk)
+    })
+    child.once('error', reject)
+    child.once('exit', (code) => {
+      if (code === 0) resolve()
+      else reject(new AwaError('FFMPEG_FAILED', `FFmpeg failed: ${error.slice(-500)}`))
+    })
+  })
+}
 const CONTROL_TIMEOUT_MS = 240000
 
 /** Open one bridge connection. */
@@ -177,6 +193,71 @@ export class HardwareEncoderClient {
   close() {
     this.closed = true
     this.socket?.destroy()
+  }
+
+  /**
+   * Whole-file mode: FFmpeg renders the edited video once, the file is sent to
+   * the app, and the app decodes and encodes it locally. Only the file crosses
+   * the socket, so the per-frame transfer disappears.
+   */
+  async transcodeFile({
+    source,
+    outputPath,
+    width,
+    height,
+    fps = 30,
+    bitrate = 8_000_000,
+    codec = 'h264',
+    keyframe = 2,
+    subtitleFile = null,
+    maxSeconds = null,
+    onProgress = () => {},
+  }) {
+    const intermediate = `${outputPath}.intermediate.mp4`
+    const filters = [`scale=${width}:${height}:flags=fast_bilinear`]
+    if (subtitleFile) filters.push(`subtitles=${subtitleFile.replaceAll(':', '\\\\:')}`)
+    const args = ['-y', '-v', 'error', '-i', source]
+    if (maxSeconds) args.push('-t', String(maxSeconds))
+    args.push(
+      '-vf', filters.join(','),
+      '-r', String(fps),
+      '-c:v', 'libx264',
+      '-preset', 'ultrafast',
+      '-crf', '16',
+      '-pix_fmt', 'yuv420p',
+      '-an',
+      intermediate,
+    )
+    await runFfmpeg(args)
+    const { size } = await stat(intermediate)
+    await this.sendJson({
+      cmd: 'file-begin',
+      bytes: size,
+      codec,
+      bitrate,
+      keyframe,
+      fps,
+      surface: true,
+    })
+    let sent = 0
+    for await (const chunk of createReadStream(intermediate, { highWaterMark: 8 * 1024 * 1024 })) {
+      await this.send(chunk)
+      sent += chunk.length
+      onProgress({ phase: 'send', sent, total: size })
+    }
+    await this.sendJson({ cmd: 'file-end' })
+    const done = this.waitFor('done')
+    await done
+    await mkdir(dirname(outputPath), { recursive: true })
+    await new Promise((resolve, reject) => {
+      const stream = createWriteStream(outputPath)
+      for (const chunk of this.fileChunks) stream.write(chunk)
+      stream.end(() => resolve())
+      stream.on('error', reject)
+    })
+    const { rm } = await import('node:fs/promises')
+    await rm(intermediate, { force: true })
+    return { bytes: this.fileChunks.reduce((total, chunk) => total + chunk.length, 0) }
   }
 
   /**

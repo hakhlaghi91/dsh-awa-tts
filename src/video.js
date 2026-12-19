@@ -1620,19 +1620,41 @@ export function videoRoutes({ videoStore }) {
             const dir = videoStore.dir(project.id)
             const hwFile = join(dir, `hw-${Date.now()}.mp4`)
             push(`encoding ${width}x${height} ${codec} at ${bitrate} bps`)
-            const result = await client.encodeFile({
-              source: videoFile,
-              outputPath: hwFile,
-              width,
-              height,
-              fps,
-              bitrate,
-              codec,
-              encoder: encoderName,
-              subtitleFile: burnFile,
-              onProgress: (frames) => push(`encoded ${frames} frames`),
-            })
-            push(`hardware encoder ${result.encoder} produced ${result.bytes} bytes for ${result.frames} frames`)
+            const onProgress = (value) =>
+              push(
+                typeof value === 'number'
+                  ? `encoded ${value} frames`
+                  : `sent ${Math.round((value.sent / 1024 / 1024) * 10) / 10} MB of ${Math.round((value.total / 1024 / 1024) * 10) / 10} MB`,
+              )
+            const result =
+              String(body.input ?? 'frames') === 'file'
+                ? await client.transcodeFile({
+                    source: videoFile,
+                    outputPath: hwFile,
+                    width,
+                    height,
+                    fps,
+                    bitrate,
+                    codec,
+                    keyframe: 2,
+                    subtitleFile: burnFile,
+                    onProgress,
+                  })
+                : await client.encodeFile({
+                    source: videoFile,
+                    outputPath: hwFile,
+                    width,
+                    height,
+                    fps,
+                    bitrate,
+                    codec,
+                    encoder: encoderName,
+                    subtitleFile: burnFile,
+                    onProgress: (frames) => onProgress(frames),
+                  })
+            push(
+              `hardware encoder ${result.encoder ?? 'local transcode'} produced ${result.bytes} bytes${result.frames ? ` for ${result.frames} frames` : ''}`,
+            )
             const stamp = new Date().toISOString().replace(/[:.]/g, '-')
             const finalName = `render-hw-${stamp}.mp4`
             const finalPath = join(dir, finalName)
