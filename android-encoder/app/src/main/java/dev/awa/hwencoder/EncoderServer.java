@@ -311,6 +311,9 @@ public final class EncoderServer {
                     case "end":
                         end();
                         break;
+                    case "selftest":
+                        selfTest(message);
+                        break;
                     case "abort":
                         cancel();
                         event("aborted", null);
@@ -392,6 +395,53 @@ public final class EncoderServer {
             } catch (Exception ignored) {
                 // the peer is gone
             }
+        }
+
+        /**
+         * Encode synthetic frames without the socket, to find the ceiling of
+         * the GL upload plus the encoder alone.
+         */
+        private void selfTest(JSONObject message) throws Exception {
+            int width = message.getInt("width");
+            int height = message.getInt("height");
+            int frames = Math.min(600, Math.max(10, message.optInt("frames", 120)));
+            int bitrate = message.optInt("bitrate", 8_000_000);
+            double testFps = message.optDouble("fps", 30);
+            HardwareEncoder test = new HardwareEncoder(new HardwareEncoder.Listener() {
+                @Override
+                public void onProgress(long done, long bytes, double speed) {
+                }
+
+                @Override
+                public void onInfo(String info) {
+                    listener.onStatus(info);
+                }
+            });
+            java.io.File file = new java.io.File(cacheDir, "selftest-" + System.currentTimeMillis() + ".mp4");
+            java.nio.ByteBuffer frame = java.nio.ByteBuffer.allocateDirect(width * height * 3 / 2);
+            for (int index = 0; index < frame.capacity(); index++) {
+                frame.put(index, (byte) ((index * 7) & 0xff));
+            }
+            test.start(message.optString("codec", "h264"), "", width, height,
+                    (int) Math.round(testFps), bitrate, 2, file, true);
+            long started = System.currentTimeMillis();
+            for (int index = 0; index < frames; index++) {
+                test.encodeDirect(frame, Math.round(index * 1_000_000L / testFps));
+            }
+            long encodeMs = System.currentTimeMillis() - started;
+            test.finish();
+            long totalMs = System.currentTimeMillis() - started;
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+            JSONObject result = new JSONObject();
+            result.put("event", "selftest");
+            result.put("frames", frames);
+            result.put("encodeMs", encodeMs);
+            result.put("totalMs", totalMs);
+            result.put("fps", Math.round(frames * 1000.0 / Math.max(1, encodeMs) * 10) / 10.0);
+            result.put("width", width);
+            result.put("height", height);
+            writeLine(result.toString());
         }
 
         private void end() throws Exception {
