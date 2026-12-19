@@ -81,7 +81,7 @@ public final class FileTranscoder {
 
         while (!outputDone) {
             if (!inputDone) {
-                int inputIndex = decoder.dequeueInputBuffer(10_000);
+                int inputIndex = decoder.dequeueInputBuffer(1_000);
                 if (inputIndex >= 0) {
                     ByteBuffer buffer = decoder.getInputBuffer(inputIndex);
                     int size = extractor.readSampleData(buffer, 0);
@@ -94,7 +94,7 @@ public final class FileTranscoder {
                     }
                 }
             }
-            int outputIndex = decoder.dequeueOutputBuffer(info, 10_000);
+            int outputIndex = decoder.dequeueOutputBuffer(info, 1_000);
             if (outputIndex >= 0) {
                 if (info.size > 0) {
                     Image image = decoder.getOutputImage(outputIndex);
@@ -132,13 +132,20 @@ public final class FileTranscoder {
         int rowStride = plane.getRowStride();
         int pixelStride = plane.getPixelStride();
         int base = buffer.position();
+        ByteBuffer reader = buffer.duplicate();
+        if (pixelStride == 1) {
+            // Bulk row copy: one get per row instead of one per pixel.
+            for (int row = 0; row < height; row++) {
+                reader.position(base + row * rowStride);
+                reader.get(target, offset + row * width, width);
+            }
+            return;
+        }
         for (int row = 0; row < height; row++) {
             int rowBase = base + row * rowStride;
             int targetRow = offset + row * width;
-            if (pixelStride == 1) {
-                for (int col = 0; col < width; col++) target[targetRow + col] = buffer.get(rowBase + col);
-            } else {
-                for (int col = 0; col < width; col++) target[targetRow + col] = buffer.get(rowBase + col * pixelStride);
+            for (int col = 0; col < width; col++) {
+                target[targetRow + col] = buffer.get(rowBase + col * pixelStride);
             }
         }
     }
