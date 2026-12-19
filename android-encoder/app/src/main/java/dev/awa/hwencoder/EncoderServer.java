@@ -110,7 +110,8 @@ public final class EncoderServer {
             }
             long now = System.currentTimeMillis();
             for (Session session : sessions.toArray(new Session[0])) {
-                if (now - session.lastActivityAt > 60_000) {
+                // A running job keeps the session alive by itself.
+                if (!session.busy && now - session.lastActivityAt > 60_000) {
                     listener.onStatus("closing an idle session");
                     session.cancel();
                     session.closeChannel();
@@ -165,6 +166,7 @@ public final class EncoderServer {
         private volatile boolean cancelled = false;
         private volatile boolean finished = false;
         private volatile long lastActivityAt = System.currentTimeMillis();
+        private volatile boolean busy = false;
         private boolean authenticated = false;
         private boolean started = false;
         private int frameSize = 0;
@@ -495,6 +497,9 @@ public final class EncoderServer {
             JSONObject job = pendingFileJob;
             pendingFileJob = null;
             if (job == null) return;
+            busy = true;
+            lastActivityAt = System.currentTimeMillis();
+            event("status", "transcoding " + incomingFile.length() + " bytes");
             final String[] encodeError = {null};
             final long[] encodedFrames = {0};
             Thread worker = new Thread(() -> {
@@ -502,6 +507,7 @@ public final class EncoderServer {
                     FileTranscoder transcoder = new FileTranscoder(new FileTranscoder.Listener() {
                         @Override
                         public void onProgress(long frames, double speed) {
+                            lastActivityAt = System.currentTimeMillis();
                             try {
                                 JSONObject progress = new JSONObject();
                                 progress.put("event", "progress");
@@ -550,6 +556,8 @@ public final class EncoderServer {
             produced.delete();
             //noinspection ResultOfMethodCallIgnored
             incomingFile.delete();
+            busy = false;
+            lastActivityAt = System.currentTimeMillis();
         }
 
         private java.io.File newestTranscodeOutput() {
