@@ -71,6 +71,9 @@ public final class EncoderServer {
         serverChannel.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 8);
         acceptThread = new Thread(this::acceptLoop, "awa-encoder-accept");
         acceptThread.start();
+        Thread watchdog = new Thread(this::watchdogLoop, "awa-encoder-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
         listener.onStatus("listening on 127.0.0.1:" + port);
     }
 
@@ -91,6 +94,29 @@ public final class EncoderServer {
     /** Cancel every running job; the server keeps listening. */
     public void cancelCurrentJobs() {
         for (Session session : sessions.toArray(new Session[0])) session.cancel();
+    }
+
+    /**
+     * A client that vanishes (killed process, frozen app) must not keep a
+     * hardware encoder forever: a session with no traffic for a minute is
+     * closed and its codec released.
+     */
+    private void watchdogLoop() {
+        while (running.get()) {
+            try {
+                Thread.sleep(5000);
+            } catch (InterruptedException interrupted) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            for (Session session : sessions.toArray(new Session[0])) {
+                if (now - session.lastActivityAt > 60_000) {
+                    listener.onStatus("closing an idle session");
+                    session.cancel();
+                    session.closeChannel();
+                }
+            }
+        }
     }
 
     private void acceptLoop() {
@@ -138,6 +164,7 @@ public final class EncoderServer {
         private HardwareEncoder encoder;
         private volatile boolean cancelled = false;
         private volatile boolean finished = false;
+        private volatile long lastActivityAt = System.currentTimeMillis();
         private boolean authenticated = false;
         private boolean started = false;
         private int frameSize = 0;
@@ -146,6 +173,10 @@ public final class EncoderServer {
 
         Session(SocketChannel channel) {
             this.channel = channel;
+        }
+
+        void closeChannel() {
+            closeQuietly(channel);
         }
 
         void cancel() {
@@ -189,6 +220,7 @@ public final class EncoderServer {
                 while (running.get() && !finished) {
                     header.clear();
                     if (!readFully(header)) break;
+                    lastActivityAt = System.currentTimeMillis();
                     int length = header.getInt();
                     if (length <= 0 || length > MAX_MESSAGE) {
                         event("error", "invalid message length " + length);
@@ -206,6 +238,7 @@ public final class EncoderServer {
                         payload = ByteBuffer.allocateDirect(length);
                     }
                     if (!readFully(payload)) break;
+                    lastActivityAt = System.currentTimeMillis();
                     if (isFrame) {
                         encodeFrame(payload);
                     } else {
