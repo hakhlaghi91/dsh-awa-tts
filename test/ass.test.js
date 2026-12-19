@@ -70,9 +70,12 @@ describe('caption styles', () => {
     assert.match(ass, /,,1,\d+,\d+,\d+,1$|,3,12,1,2,/)
   })
 
-  it('falls back to plain text without word timings', () => {
-    const ass = buildAss([{ start: 0, end: 1, text: 'بدون زمان کلمه' }], { style: 'highlight' })
-    assert.match(ass, /,,بدون زمان کلمه/)
+  it('estimates word timings when the engine gave none', () => {
+    const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'highlight' })
+    const tags = ass.match(/\\k\d+/g) ?? []
+    assert.equal(tags.length, 3)
+    assert.ok(tags.every((tag) => Number(tag.slice(2)) > 0))
+    assert.match(ass, /بدون /)
   })
 
   it('escapes braces so ASS tags cannot be injected from the text', () => {

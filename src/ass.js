@@ -70,18 +70,43 @@ const hueColour = (index) => {
 }
 
 /**
+ * When only line timing exists (for example after translating an SRT), the
+ * line is split into words and the duration is shared by word length, so a
+ * karaoke style still animates reasonably. It is an estimate, not a measure.
+ */
+export const estimatedWords = (cue) => {
+  const tokens = String(cue.text ?? '').trim().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return []
+  const weights = tokens.map((word) => Math.max(2, [...word].length))
+  const total = weights.reduce((sum, weight) => sum + weight, 0)
+  const duration = Math.max(0.2, cue.end - cue.start)
+  let cursor = cue.start
+  return tokens.map((word, index) => {
+    const span = (duration * weights[index]) / total
+    const start = cursor
+    cursor += span
+    return { start, end: cursor, text: word, estimated: true }
+  })
+}
+
+/** Real word timings when the engine gave them, estimated ones otherwise. */
+const wordsFor = (cue) => (cue.words?.length ? cue.words : estimatedWords(cue))
+
+/**
  * One karaoke block per word. `decorate(word, atMs, index)` returns extra tags
  * placed in the same override block as the karaoke tag of that word.
  */
 const wordBlocks = (cue, { fill = 'k', decorate = () => '' } = {}) => {
-  if (!cue.words?.length) return null
+  const words = wordsFor(cue)
+  if (!words.length) return null
   const lineStart = cue.start
   let cursor = cue.start * 100
   const parts = []
-  cue.words.forEach((word, index) => {
+  words.forEach((word, index) => {
     const start = Math.max(cursor, word.start * 100)
     const duration = Math.max(1, Math.round(word.end * 100 - start))
-    if (start > cursor) parts.push(`{\\k${Math.round(start - cursor)}}`)
+    const gap = Math.round(start - cursor)
+    if (gap > 0) parts.push(`{\\k${gap}}`)
     const at = Math.max(0, Math.round((start - lineStart * 100) * 10))
     parts.push(`{\\${fill}${duration}${decorate(word, at, index)}}${escapeText(word.text)} `)
     cursor = start + duration
@@ -91,10 +116,11 @@ const wordBlocks = (cue, { fill = 'k', decorate = () => '' } = {}) => {
 
 /** Per-character karaoke, each character sharing its word's duration. */
 const characterBlocks = (cue) => {
-  if (!cue.words?.length) return null
+  const words = wordsFor(cue)
+  if (!words.length) return null
   const parts = []
   let cursor = cue.start * 100
-  for (const word of cue.words) {
+  for (const word of words) {
     const start = Math.max(cursor, word.start * 100)
     const total = Math.max(1, Math.round(word.end * 100 - start))
     const chars = [...escapeText(word.text)]
