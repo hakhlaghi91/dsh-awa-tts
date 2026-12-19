@@ -566,6 +566,14 @@
               <button id="zipDraft" class="btn ghost" type="button">زیپ درفت</button>
               <button id="previewDraft" class="btn ghost" type="button">پیش‌نمایش کم‌کیفیت</button>
             </div>
+            <div class="row">
+              <label class="field small">
+                <span>انیمیشن زیرنویس</span>
+                <select id="assStyle"></select>
+              </label>
+              <button id="applyCaptionStyle" class="btn ghost" type="button">اعمال استایل روی زیرنویس</button>
+            </div>
+            <p id="assStyleStatus" class="muted small"></p>
             <p id="exportStatus" class="muted small"></p>
           </div>
           <div class="card">
@@ -638,14 +646,6 @@
               <span>فونت زیرنویس (ttf / otf / woff)</span>
               <input id="renderFont" type="file" accept=".ttf,.otf,.woff,.woff2,font/*" />
             </label>
-            <div class="row">
-              <label class="field small">
-                <span>انیمیشن زیرنویس</span>
-                <select id="assStyle"></select>
-              </label>
-              <button id="applyCaptionStyle" class="btn ghost" type="button">اعمال استایل روی زیرنویس</button>
-            </div>
-            <p id="assStyleStatus" class="muted small"></p>
             <div class="row">
               <button id="renderVideo" class="btn primary" type="button">رندر و ساخت MP4</button>
               <button id="cancelRender" class="btn ghost hidden" type="button">توقف</button>
