@@ -183,7 +183,7 @@ public final class HardwareEncoder {
                 if (!endOfStream) return;
                 // never wait forever for an end-of-stream flag
                 emptyPolls += 1;
-                if (emptyPolls % 100 === 0) {
+                if (emptyPolls % 100 == 0) {
                     listener.onInfo("waiting for end of stream (" + emptyPolls + " polls, " + bytes + " bytes so far)");
                 }
                 if (emptyPolls > 500) {
