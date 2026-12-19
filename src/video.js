@@ -1109,12 +1109,28 @@ export function videoRoutes({ videoStore }) {
         if (!srt && project && videoStore.mediaPath(project, 'subtitles')) {
           srt = await readFile(videoStore.mediaPath(project, 'subtitles'), 'utf8')
         }
-        if (!srt.trim()) {
-          throw new AwaError('VALIDATION_ERROR', 'The "srt" field or a project subtitle is required.', {
-            field: 'srt',
+        let cues = srt.trim() ? parseSrt(srt) : null
+        if (!cues?.length && project?.draft?.path) {
+          // No SRT yet: the text segments on the timeline are the subtitles.
+          const result = await runCapcut(['segments', project.draft.path], {
+            cwd: videoStore.dir(project.id),
           })
+          const rows = (result.segments ?? result ?? []).filter(
+            (row) => row.type === 'text' && String(row.label ?? '').trim(),
+          )
+          cues = rows.map((row) => ({
+            start: Number(row.start_us ?? 0) / 1e6,
+            end: (Number(row.start_us ?? 0) + Number(row.duration_us ?? 0)) / 1e6,
+            text: String(row.label),
+          }))
         }
-        const cues = parseSrt(srt)
+        if (!cues?.length) {
+          throw new AwaError(
+            'VALIDATION_ERROR',
+            'Nothing to style: pass "srt", save project subtitles or put text on the timeline.',
+            { field: 'srt' },
+          )
+        }
         const style = String(body.style ?? project?.media?.captionStyle ?? 'classic')
         const ass = buildAss(cues, {
           style,

@@ -1239,9 +1239,10 @@ async function loadSttEnginesInto(select) {
     option.disabled = !engine.available
     select.append(option)
   }
-  // The caption styles come from the server so both lists stay in one place.
-  const styleSelect = $v('#autoStyle')
-  if (styleSelect && response.styles) {
+  // The caption styles come from the server so every list stays in one place.
+  for (const selector of ['#autoStyle', '#assStyle']) {
+    const styleSelect = $v(selector)
+    if (!styleSelect || !response.styles) continue
     const current = styleSelect.value
     styleSelect.innerHTML = ''
     for (const [id, style] of Object.entries(response.styles)) {
@@ -1252,6 +1253,27 @@ async function loadSttEnginesInto(select) {
       styleSelect.append(option)
     }
     if (response.styles[current]) styleSelect.value = current
+  }
+}
+
+async function applyCaptionStyle() {
+  if (!videoState.projectId) return toast('اول یک پروژه بسازید', 'bad')
+  const button = $v('#applyCaptionStyle')
+  button.disabled = true
+  vSet('#assStyleStatus', 'در حال ساخت ASS…')
+  try {
+    const response = await api('POST', '/api/subtitles/ass', {
+      projectId: videoState.projectId,
+      style: $v('#assStyle').value || 'highlight',
+    })
+    vSet('#assStyleStatus', `ASS ساخته شد: ${response.cues} خط · استایل ${response.style}`)
+    toast('استایل زیرنویس اعمال شد', 'ok')
+    await selectProject(videoState.projectId)
+  } catch (error) {
+    vSet('#assStyleStatus', '')
+    showError(error)
+  } finally {
+    button.disabled = false
   }
 }
 
@@ -1811,6 +1833,7 @@ function bindVideoTab() {
   $v('#renderFps').addEventListener('change', updateRenderEstimate)
   $v('#compressRender').addEventListener('click', () => compressLatestRender())
   $v('#autoGenerate').addEventListener('click', () => autoGenerateSubtitles())
+  $v('#applyCaptionStyle').addEventListener('click', () => applyCaptionStyle())
   $v('#captionSave').addEventListener('click', () => saveCaptionReview())
   $v('#captionClose').addEventListener('click', () => $v('#captionReview').classList.add('hidden'))
   $v('#renderHardware').addEventListener('click', () => renderHardware())
