@@ -32,6 +32,8 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
     private TextView progressView;
     private TextView encodersView;
     private Button cancelButton;
+    private Button bridgeButton;
+    private boolean bridgeRunning = true;
     private String token;
     private long sessionStartedAt = 0;
     private int sessionFrames = 0;
@@ -103,6 +105,11 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
         progressView.setPadding(0, 8, 0, 8);
         root.addView(progressView);
 
+        bridgeButton = new Button(this);
+        bridgeButton.setText("توقف سرور");
+        bridgeButton.setOnClickListener(v -> toggleBridge());
+        root.addView(bridgeButton);
+
         cancelButton = new Button(this);
         cancelButton.setText("لغو عملیات");
         cancelButton.setEnabled(false);
@@ -133,9 +140,27 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
         return view;
     }
 
+    private void toggleBridge() {
+        if (bridgeRunning) {
+            server.stop();
+            BridgeHolder.server = null;
+            EncoderService.stop(this);
+            bridgeRunning = false;
+            bridgeButton.setText("شروع سرور");
+            statusView.setText("سرور متوقف شد");
+        } else {
+            startServer();
+            EncoderService.start(this);
+            bridgeRunning = server != null;
+            bridgeButton.setText("توقف سرور");
+        }
+    }
+
     private void startServer() {
+        if (server != null) return;
         try {
             server = new EncoderServer(this, token, EncoderServer.DEFAULT_PORT, getCacheDir());
+            BridgeHolder.server = server;
             server.start();
             announceToEditor();
         } catch (IOException error) {
@@ -236,6 +261,7 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
     @Override
     protected void onDestroy() {
         if (server != null) server.stop();
+        BridgeHolder.server = null;
         EncoderService.stop(this);
         super.onDestroy();
     }
