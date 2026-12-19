@@ -1233,14 +1233,23 @@ async function renderVideo() {
   if (burn && !videoState.cues.length) return toast('برای سوزاندن زیرنویس، اول زیرنویس را ذخیره کنید', 'bad')
 
   const bitrate = chosenBitrate(height, fps)
+  const codecChoice = $v('#renderCodec').value === 'hevc' ? 'hevc' : 'h264'
+  const codecId = codecChoice === 'hevc' ? 'hvc1.1.6.L93.B0' : 'avc1.4d0028'
   const support = await VideoEncoder.isConfigSupported({
-    codec: 'avc1.4d0028',
+    codec: codecId,
     width,
     height,
     bitrate,
     framerate: fps,
   }).catch(() => ({ supported: false }))
-  if (!support.supported) return toast('این مرورگر کدک H.264 را پشتیبانی نمی‌کند', 'bad')
+  if (!support.supported) {
+    return toast(
+      codecChoice === 'hevc'
+        ? 'این مرورگر کدک HEVC را پشتیبانی نمی‌کند؛ H.264 را انتخاب کن'
+        : 'این مرورگر کدک H.264 را پشتیبانی نمی‌کند',
+      'bad',
+    )
+  }
 
   videoState.rendering = true
   videoState.renderAbort = false
@@ -1288,14 +1297,11 @@ async function renderVideo() {
         },
         error: (error) => console.error('encoder', error),
       })
-      encoder.configure({
-        codec: 'avc1.4d0028',
-        width,
-        height,
-        bitrate,
-        framerate: fps,
-        avc: { format: 'annexb' },
-      })
+      encoder.configure(
+        codecChoice === 'hevc'
+          ? { codec: codecId, width, height, bitrate, framerate: fps, hevc: { format: 'annexb' } }
+          : { codec: codecId, width, height, bitrate, framerate: fps, avc: { format: 'annexb' } },
+      )
       const encodeFrame = (time) => {
         ctx.drawImage(video, 0, 0, width, height)
         if (burn) drawSubtitle(ctx, time, width, height)
@@ -1413,7 +1419,7 @@ async function renderVideo() {
     }
     vSet('#renderStatus', 'ادغام با صدا و ساخت MP4…')
     const response = await fetch(
-      `/api/video/projects/${videoState.projectId}/render?fps=${fps}`,
+      `/api/video/projects/${videoState.projectId}/render?fps=${fps}&codec=${codecChoice}`,
       { method: 'POST', body: merged },
     )
     const json = await response.json()
@@ -1844,7 +1850,24 @@ window.sendSrtToVideoEditor = async (srt) => {
   toast('زیرنویس روی تایم‌لاین قرار گرفت', 'ok')
 }
 
+/**
+ * Render options can be preset from the URL, which makes renders repeatable
+ * for agents: ?tab=video&codec=hevc&bitrate=1500000&quality=480&autorender=1
+ */
+function applyUrlPreset() {
+  const params = new URLSearchParams(location.search)
+  const set = (selector, key) => {
+    const value = params.get(key)
+    if (value && $v(selector)) $v(selector).value = value
+  }
+  set('#renderCodec', 'codec')
+  set('#renderBitrate', 'bitrate')
+  set('#renderQuality', 'quality')
+  return params
+}
+
 window.loadVideoTab = async function loadVideoTab() {
+  const params = applyUrlPreset()
   checkVideoTools()
   refreshYoutubeCookies()
   await refreshProjects()
@@ -1861,6 +1884,14 @@ window.loadVideoTab = async function loadVideoTab() {
   }
   await reloadDraft()
   refreshHistory()
+  updateRenderEstimate()
+  if (params.get('autorender') === '1') {
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    renderVideo()
+  }
 }
 
-document.addEventListener('DOMContentLoaded', bindVideoTab)
+document.addEventListener('DOMContentLoaded', () => {
+  bindVideoTab()
+  if (new URLSearchParams(location.search).get('tab') === 'video') switchTab('video')
+})

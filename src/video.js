@@ -1489,13 +1489,15 @@ export function videoRoutes({ videoStore }) {
         const project = videoStore.require(params[0])
         const dir = videoStore.dir(project.id)
         const fps = Math.min(120, Math.max(1, Number(query.get('fps')) || 30))
-        const h264Path = join(dir, 'render.h264')
-        const bytes = await saveUpload(request, h264Path)
+        // WebCodecs hands us raw Annex-B: H.264 by default, HEVC when asked.
+        const codec = String(query.get('codec') ?? 'h264').toLowerCase() === 'hevc' ? 'hevc' : 'h264'
+        const inputPath = join(dir, codec === 'hevc' ? 'render.h265' : 'render.h264')
+        const bytes = await saveUpload(request, inputPath)
         const audioFile = videoStore.mediaPath(project, 'audio')
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const outFile = `render-${stamp}.mp4`
         const outPath = join(dir, outFile)
-        const args = ['-y', '-loglevel', 'error', '-r', String(fps), '-f', 'h264', '-i', h264Path]
+        const args = ['-y', '-loglevel', 'error', '-r', String(fps), '-f', codec, '-i', inputPath]
         if (audioFile) args.push('-i', audioFile)
         args.push('-map', '0:v:0')
         if (audioFile) args.push('-map', '1:a:0', '-c:a', 'aac', '-b:a', '192k')
@@ -1506,6 +1508,7 @@ export function videoRoutes({ videoStore }) {
           file: outFile,
           bytes: (await stat(outPath)).size,
           fps,
+          codec,
           duration: Number(probe?.format?.duration ?? 0) || null,
           createdAt: nowIso(),
           url: `/api/video/projects/${project.id}/renders/${outFile}`,
