@@ -10,7 +10,7 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, extname, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -1747,9 +1747,13 @@ export function videoRoutes({ videoStore }) {
         const bitrate =
           Number(body.bitrate) ||
           Math.round(Math.min(20_000_000, Math.max(800_000, width * height * fps * 0.12)))
+        // Prefer the styled ASS (karaoke, animations) over the plain SRT.
+        const assPath = join(videoStore.dir(project.id), 'media', 'subtitles.ass')
         const burnFile =
           body.burnSubtitles !== false && project.media?.subtitles
-            ? videoStore.mediaPath(project, 'subtitles')
+            ? existsSync(assPath)
+              ? assPath
+              : videoStore.mediaPath(project, 'subtitles')
             : null
         const encoderName = String(body.encoder ?? '').trim()
 
