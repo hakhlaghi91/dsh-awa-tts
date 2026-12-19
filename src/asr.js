@@ -204,6 +204,31 @@ export function parseTimestamp(value) {
   )
 }
 
+/**
+ * Whisper emits sub-word tokens ("س" + "لام"). A token that starts with a
+ * space begins a new word, so words are rebuilt by joining tokens until the
+ * next space, keeping the first and last timestamp of each group.
+ */
+export function tokensToWords(tokens) {
+  if (!Array.isArray(tokens)) return []
+  const words = []
+  for (const token of tokens) {
+    const text = String(token.text ?? '')
+    if (!text.trim()) continue
+    const start = Number(token.offsets?.from ?? 0) / 1000
+    const end = Number(token.offsets?.to ?? 0) / 1000
+    const startsWord = /^\s/.test(text) || words.length === 0
+    if (startsWord) {
+      words.push({ start, end, text: text.trim() })
+    } else {
+      const word = words[words.length - 1]
+      word.text += text
+      word.end = end
+    }
+  }
+  return words
+}
+
 async function runWhisperCpp(modelPath, wavPath, language) {
   const dir = await mkdtemp(join(tmpdir(), 'whisper-'))
   const prefix = join(dir, 'out')
@@ -215,7 +240,7 @@ async function runWhisperCpp(modelPath, wavPath, language) {
       '-t', '8',
       '-ml', '42',
       '-sow',
-      '-oj',
+      '-ojf',
       '-of', prefix,
       '-np',
     ])
@@ -227,6 +252,7 @@ async function runWhisperCpp(modelPath, wavPath, language) {
       start: parseTimestamp(entry.timestamps?.from),
       end: parseTimestamp(entry.timestamps?.to),
       text: String(entry.text ?? '').trim(),
+      words: tokensToWords(entry.tokens),
     }))
     return { language: language ?? 'auto', cues }
   } finally {

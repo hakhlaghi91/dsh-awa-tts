@@ -44,6 +44,32 @@ describe('caption styles', () => {
     assert.match(ass, /\\t\(0,140,\\fscx100/)
   })
 
+  it('bounce and zoom animate each word around its own time', () => {
+    for (const style of ['bounce', 'zoom']) {
+      const ass = buildAss(CUES, { style })
+      assert.match(ass, /\\t\(0,\d+,\\fscx1\d\d/)
+      assert.match(ass, /دنیا/)
+    }
+  })
+
+  it('rainbow colours each word differently', () => {
+    const ass = buildAss(CUES, { style: 'rainbow' })
+    const colours = [...ass.matchAll(/\\1c(&H[0-9A-F]{8}&)/g)].map((match) => match[1])
+    assert.equal(colours.length, 2)
+    assert.notEqual(colours[0], colours[1])
+  })
+
+  it('typewriter reveals character by character', () => {
+    const ass = buildAss(CUES, { style: 'typewriter' })
+    const tags = (ass.match(/\\k\d+\}/g) ?? []).length
+    assert.ok(tags >= 'سلام دنیا'.replaceAll(' ', '').length)
+  })
+
+  it('box uses an opaque background instead of an outline', () => {
+    const ass = buildAss(CUES, { style: 'box' })
+    assert.match(ass, /,,1,\d+,\d+,\d+,1$|,3,12,1,2,/)
+  })
+
   it('falls back to plain text without word timings', () => {
     const ass = buildAss([{ start: 0, end: 1, text: 'بدون زمان کلمه' }], { style: 'highlight' })
     assert.match(ass, /,,بدون زمان کلمه/)
