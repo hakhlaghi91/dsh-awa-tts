@@ -1,0 +1,233 @@
+package dev.awa.hwencoder;
+
+import android.media.Image;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+
+/**
+ * Hardware H.264/H.265 encoder: raw YUV420 planar frames in, a video-only MP4
+ * out. MediaCodec does the encoding, MediaMuxer writes the container.
+ */
+public final class HardwareEncoder {
+
+    public interface Listener {
+        void onProgress(long frames, long bytes, double fps);
+
+        void onInfo(String message);
+    }
+
+    private final Listener listener;
+    private MediaCodec codec;
+    private MediaMuxer muxer;
+    private int trackIndex = -1;
+    private boolean muxerStarted = false;
+    private long frames = 0;
+    private long bytes = 0;
+    private long startedAt = 0;
+    private int frameWidth;
+    private int frameHeight;
+    private String codecName = "";
+    private File outputFile;
+
+    public HardwareEncoder(Listener listener) {
+        this.listener = listener;
+    }
+
+    public String codecName() {
+        return codecName;
+    }
+
+    public File outputFile() {
+        return outputFile;
+    }
+
+    public long frameCount() {
+        return frames;
+    }
+
+    public long byteCount() {
+        return bytes;
+    }
+
+    /**
+     * Configure the encoder. `codec` is "h264" or "hevc"; `encoderName` may be
+     * empty to let the platform pick the best encoder for the mime type.
+     */
+    public void start(String codecKind, String encoderName, int width, int height, int fps,
+                      int bitrate, int keyframeSeconds, File output) throws IOException {
+        String mime = "hevc".equalsIgnoreCase(codecKind)
+                ? MediaFormat.MIMETYPE_VIDEO_HEVC
+                : MediaFormat.MIMETYPE_VIDEO_AVC;
+        this.frameWidth = width;
+        this.frameHeight = height;
+        this.outputFile = output;
+        this.startedAt = System.currentTimeMillis();
+        this.frames = 0;
+        this.bytes = 0;
+
+        MediaFormat format = MediaFormat.createVideoFormat(mime, width, height);
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, Math.max(1, keyframeSeconds));
+        format.setInteger(MediaFormat.KEY_BITRATE_MODE,
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
+        format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, width * height * 3 / 2);
+
+        if (encoderName != null && !encoderName.isEmpty()) {
+            codec = MediaCodec.createByCodecName(encoderName);
+        } else {
+            codec = MediaCodec.createEncoderByType(mime);
+        }
+        codecName = codec.getName();
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        codec.start();
+        muxer = new MediaMuxer(output.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        listener.onInfo("encoder " + codecName + " · " + width + "x" + height + " · " + fps + "fps · " + bitrate + "bps");
+    }
+
+    /** Copy one YUV420 planar frame (Y then U then V, no padding) into the codec. */
+    public void encode(byte[] yuv420p, long presentationTimeUs) throws IOException {
+        int inputIndex = -1;
+        // Wait for the codec while draining output, so a slow encoder never
+        // silently drops frames.
+        for (int attempt = 0; attempt < 200 && inputIndex < 0; attempt++) {
+            inputIndex = codec.dequeueInputBuffer(10_000);
+            if (inputIndex < 0) drain(false);
+        }
+        if (inputIndex < 0) {
+            throw new IOException("the encoder accepted no input for 2 seconds");
+        }
+        {
+            Image image = codec.getInputImage(inputIndex);
+            if (image == null) {
+                throw new IOException("the encoder does not expose an input image");
+            }
+            copyPlane(image.getPlanes()[0], yuv420p, 0, frameWidth, frameHeight);
+            copyPlane(image.getPlanes()[1], yuv420p, frameWidth * frameHeight, frameWidth / 2, frameHeight / 2);
+            copyPlane(image.getPlanes()[2], yuv420p,
+                    frameWidth * frameHeight + (frameWidth / 2) * (frameHeight / 2),
+                    frameWidth / 2, frameHeight / 2);
+            codec.queueInputBuffer(inputIndex, 0, yuv420p.length, presentationTimeUs, 0);
+            frames++;
+            drain(false);
+        }
+        if (System.currentTimeMillis() - startedAt >= 1000 && frames % 10 == 0) {
+            double seconds = (System.currentTimeMillis() - startedAt) / 1000.0;
+            listener.onProgress(frames, bytes, frames / Math.max(0.001, seconds));
+        }
+    }
+
+    private static void copyPlane(Image.Plane plane, byte[] source, int sourceOffset, int width, int height) {
+        ByteBuffer buffer = plane.getBuffer();
+        int rowStride = plane.getRowStride();
+        int pixelStride = plane.getPixelStride();
+        int base = buffer.position();
+        if (pixelStride == 1) {
+            // Planar plane: one bulk copy per row instead of one put per byte.
+            for (int row = 0; row < height; row++) {
+                int target = base + row * rowStride;
+                if (target + width > buffer.capacity()) break;
+                buffer.position(target);
+                buffer.put(source, sourceOffset + row * width, width);
+            }
+            return;
+        }
+        // Interleaved plane (NV12/NV21 chroma): pick every pixelStride byte.
+        for (int row = 0; row < height; row++) {
+            int rowBase = base + row * rowStride;
+            for (int col = 0; col < width; col++) {
+                int target = rowBase + col * pixelStride;
+                if (target < buffer.capacity()) buffer.put(target, source[sourceOffset + row * width + col]);
+            }
+        }
+    }
+
+    private void drain(boolean endOfStream) throws IOException {
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        int emptyPolls = 0;
+        for (;;) {
+            int outputIndex = codec.dequeueOutputBuffer(info, endOfStream ? 20_000 : 0);
+            if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!endOfStream) return;
+                // never wait forever for an end-of-stream flag
+                if (++emptyPolls > 500) {
+                    listener.onInfo("encoder did not report end of stream; closing");
+                    return;
+                }
+            } else if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (muxerStarted) throw new IOException("the output format changed twice");
+                trackIndex = muxer.addTrack(codec.getOutputFormat());
+                muxer.start();
+                muxerStarted = true;
+            } else if (outputIndex >= 0) {
+                ByteBuffer buffer = codec.getOutputBuffer(outputIndex);
+                if (buffer != null && info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                    buffer.position(info.offset);
+                    buffer.limit(info.offset + info.size);
+                    if (muxerStarted) {
+                        muxer.writeSampleData(trackIndex, buffer, info);
+                        bytes += info.size;
+                    }
+                }
+                codec.releaseOutputBuffer(outputIndex, false);
+                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return;
+            }
+        }
+    }
+
+    /** Flush the remaining frames and finish the MP4. */
+    public void finish() throws IOException {
+        int inputIndex = -1;
+        for (int attempt = 0; attempt < 100 && inputIndex < 0; attempt++) {
+            inputIndex = codec.dequeueInputBuffer(20_000);
+            if (inputIndex < 0) drain(false);
+        }
+        if (inputIndex >= 0) {
+            codec.queueInputBuffer(inputIndex, 0, 0, frames * 1_000_000L / 30, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+        } else {
+            listener.onInfo("no input buffer for end of stream; flushing anyway");
+        }
+        drain(true);
+        release();
+        listener.onInfo("encoded " + frames + " frames, " + bytes + " bytes");
+    }
+
+    /** Release everything; safe to call more than once. */
+    public void release() {
+        try {
+            if (codec != null) {
+                codec.stop();
+                codec.release();
+            }
+        } catch (Exception ignored) {
+            // the codec may already be gone
+        }
+        codec = null;
+        try {
+            if (muxer != null) {
+                if (muxerStarted) muxer.stop();
+                muxer.release();
+            }
+        } catch (Exception ignored) {
+            // the muxer may already be gone
+        }
+        muxer = null;
+        muxerStarted = false;
+    }
+
+    public void abort() {
+        release();
+        if (outputFile != null) {
+            //noinspection ResultOfMethodCallIgnored
+            outputFile.delete();
+        }
+    }
+}
