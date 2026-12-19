@@ -34,6 +34,13 @@ public final class HardwareEncoder {
     private int frameHeight;
     private String codecName = "";
     private File outputFile;
+    private EglFrameSink frameSink;
+    private android.view.Surface inputSurface;
+    private boolean surfaceMode;
+
+    public boolean surfaceMode() {
+        return surfaceMode;
+    }
 
     public HardwareEncoder(Listener listener) {
         this.listener = listener;
@@ -60,7 +67,7 @@ public final class HardwareEncoder {
      * empty to let the platform pick the best encoder for the mime type.
      */
     public void start(String codecKind, String encoderName, int width, int height, int fps,
-                      int bitrate, int keyframeSeconds, File output) throws IOException {
+                      int bitrate, int keyframeSeconds, File output, boolean useSurface) throws IOException {
         String mime = "hevc".equalsIgnoreCase(codecKind)
                 ? MediaFormat.MIMETYPE_VIDEO_HEVC
                 : MediaFormat.MIMETYPE_VIDEO_AVC;
@@ -72,8 +79,6 @@ public final class HardwareEncoder {
         this.bytes = 0;
 
         MediaFormat format = MediaFormat.createVideoFormat(mime, width, height);
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, Math.max(1, keyframeSeconds));
@@ -87,7 +92,16 @@ public final class HardwareEncoder {
             codec = MediaCodec.createEncoderByType(mime);
         }
         codecName = codec.getName();
+        surfaceMode = useSurface;
+        if (!useSurface) {
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+        }
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        if (useSurface) {
+            inputSurface = codec.createInputSurface();
+            frameSink = new EglFrameSink(inputSurface, width, height);
+        }
         codec.start();
         muxer = new MediaMuxer(output.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
         listener.onInfo("encoder " + codecName + " · " + width + "x" + height + " · " + fps + "fps · " + bitrate + "bps");
@@ -95,6 +109,16 @@ public final class HardwareEncoder {
 
     /** Copy one YUV420 planar frame (Y then U then V, no padding) into the codec. */
     public void encode(byte[] yuv420p, long presentationTimeUs) throws IOException {
+        if (surfaceMode) {
+            frameSink.draw(yuv420p, presentationTimeUs);
+            frames++;
+            drain(false);
+            if (System.currentTimeMillis() - startedAt >= 1000 && frames % 10 == 0) {
+                double seconds = (System.currentTimeMillis() - startedAt) / 1000.0;
+                listener.onProgress(frames, bytes, frames / Math.max(0.001, seconds));
+            }
+            return;
+        }
         int inputIndex = -1;
         // Wait for the codec while draining output, so a slow encoder never
         // silently drops frames.
@@ -185,6 +209,13 @@ public final class HardwareEncoder {
 
     /** Flush the remaining frames and finish the MP4. */
     public void finish() throws IOException {
+        if (surfaceMode) {
+            codec.signalEndOfInputStream();
+            drain(true);
+            release();
+            listener.onInfo("encoded " + frames + " frames, " + bytes + " bytes (surface input)");
+            return;
+        }
         int inputIndex = -1;
         for (int attempt = 0; attempt < 100 && inputIndex < 0; attempt++) {
             inputIndex = codec.dequeueInputBuffer(20_000);
@@ -202,6 +233,10 @@ public final class HardwareEncoder {
 
     /** Release everything; safe to call more than once. */
     public void release() {
+        if (frameSink != null) {
+            frameSink.release();
+            frameSink = null;
+        }
         try {
             if (codec != null) {
                 codec.stop();

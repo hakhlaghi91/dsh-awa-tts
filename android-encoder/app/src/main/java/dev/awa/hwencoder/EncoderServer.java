@@ -202,7 +202,8 @@ public final class EncoderServer {
                                     (int) Math.round(fps),
                                     message.optInt("bitrate", 4_000_000),
                                     message.optInt("keyframe", 2),
-                                    outputFile);
+                                    outputFile,
+                                    message.optBoolean("surface", true));
                         } catch (Exception error) {
                             encoder = null;
                             event(output, "error", "encoder start failed: " + error.getMessage());
@@ -214,6 +215,7 @@ public final class EncoderServer {
                         ready.put("encoder", encoder.codecName());
                         ready.put("frameSize", frameSize);
                         ready.put("fps", fps);
+                        ready.put("surface", encoder.surfaceMode());
                         writeLine(output, ready.toString());
                         listener.onSession(true);
                         break;
