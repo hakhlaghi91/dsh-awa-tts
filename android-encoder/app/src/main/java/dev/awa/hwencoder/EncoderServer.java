@@ -2,16 +2,15 @@ package dev.awa.hwencoder;
 
 import org.json.JSONObject;
 
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -23,31 +22,35 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * The server answers with newline-delimited JSON status events. After "end" it
  * sends {"event":"file","bytes":N}, then the MP4 bytes, then {"event":"done"}.
+ *
+ * Several connections are served at once (up to {@link #MAX_SESSIONS}), each
+ * with its own encoder, and frames are read straight into a direct buffer so
+ * they go to the GL texture without a second copy.
  */
 public final class EncoderServer {
 
     public interface Listener {
         void onStatus(String message);
 
-        void onSession(boolean active);
+        void onSessionCount(int count);
 
         void onProgress(long frames, long bytes, double fps);
     }
 
     public static final int DEFAULT_PORT = 8930;
+    public static final int MAX_SESSIONS = 3;
+    private static final int MAX_MESSAGE = 64 * 1024 * 1024;
 
     private final Listener listener;
     private final String token;
     private final int port;
-    private final File cacheDir;
-    private ServerSocket serverSocket;
-    private Thread acceptThread;
+    private final java.io.File cacheDir;
+    private final Set<Session> sessions = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private HardwareEncoder encoder;
-    private byte[] frameBuffer;
-    private volatile boolean cancelled = false;
+    private ServerSocketChannel serverChannel;
+    private Thread acceptThread;
 
-    public EncoderServer(Listener listener, String token, int port, File cacheDir) {
+    public EncoderServer(Listener listener, String token, int port, java.io.File cacheDir) {
         this.listener = listener;
         this.token = token;
         this.port = port;
@@ -58,9 +61,14 @@ public final class EncoderServer {
         return port;
     }
 
+    public int sessionCount() {
+        return sessions.size();
+    }
+
     public void start() throws IOException {
         if (!running.compareAndSet(false, true)) return;
-        serverSocket = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"));
+        serverChannel = ServerSocketChannel.open();
+        serverChannel.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 8);
         acceptThread = new Thread(this::acceptLoop, "awa-encoder-accept");
         acceptThread.start();
         listener.onStatus("listening on 127.0.0.1:" + port);
@@ -68,280 +76,338 @@ public final class EncoderServer {
 
     public void stop() {
         running.set(false);
-        cancelled = true;
         try {
-            if (serverSocket != null) serverSocket.close();
+            if (serverChannel != null) serverChannel.close();
         } catch (IOException ignored) {
-            // closing an already closed socket is fine
+            // already closed
         }
-        serverSocket = null;
-        if (encoder != null) {
-            encoder.abort();
-            encoder = null;
-        }
+        serverChannel = null;
+        for (Session session : sessions.toArray(new Session[0])) session.cancel();
+        sessions.clear();
+        listener.onSessionCount(0);
         listener.onStatus("stopped");
     }
 
-    public void cancelCurrentJob() {
-        cancelled = true;
-        if (encoder != null) {
-            encoder.abort();
-            encoder = null;
-        }
-        listener.onStatus("job cancelled");
+    /** Cancel every running job; the server keeps listening. */
+    public void cancelCurrentJobs() {
+        for (Session session : sessions.toArray(new Session[0])) session.cancel();
     }
 
     private void acceptLoop() {
         while (running.get()) {
-            try (Socket socket = serverSocket.accept()) {
-                socket.setTcpNoDelay(true);
-                handle(socket);
-            } catch (Exception error) {
-                if (running.get()) listener.onStatus("connection error: " + error.getMessage());
-            } finally {
-                listener.onSession(false);
+            SocketChannel channel;
+            try {
+                channel = serverChannel.accept();
+            } catch (IOException error) {
+                if (running.get()) listener.onStatus("accept failed: " + error.getMessage());
+                continue;
             }
+            try {
+                channel.socket().setTcpNoDelay(true);
+                channel.configureBlocking(true);
+            } catch (IOException error) {
+                closeQuietly(channel);
+                continue;
+            }
+            if (sessions.size() >= MAX_SESSIONS) {
+                listener.onStatus("refused a connection: " + MAX_SESSIONS + " sessions already running");
+                closeQuietly(channel);
+                continue;
+            }
+            Session session = new Session(channel);
+            sessions.add(session);
+            listener.onSessionCount(sessions.size());
+            Thread thread = new Thread(session, "awa-encoder-session");
+            thread.start();
         }
     }
 
-    private void handle(Socket socket) throws Exception {
-        DataInputStream input = new DataInputStream(socket.getInputStream());
-        OutputStream output = socket.getOutputStream();
-        cancelled = false;
-        boolean authenticated = false;
-        boolean started = false;
-        int frameSize = 0;
-        long frameIndex = 0;
-        double fps = 30;
+    private static void closeQuietly(SocketChannel channel) {
+        try {
+            channel.close();
+        } catch (IOException ignored) {
+            // nothing to do
+        }
+    }
 
-        listener.onStatus("client connected");
-        while (running.get()) {
-            int length;
+    /** One client connection: control messages, frames and its own encoder. */
+    private final class Session implements Runnable {
+        private final SocketChannel channel;
+        private final ByteBuffer header = ByteBuffer.allocateDirect(4);
+        private ByteBuffer frameBuffer;
+        private HardwareEncoder encoder;
+        private volatile boolean cancelled = false;
+        private volatile boolean finished = false;
+        private boolean authenticated = false;
+        private boolean started = false;
+        private int frameSize = 0;
+        private long frameIndex = 0;
+        private double fps = 30;
+
+        Session(SocketChannel channel) {
+            this.channel = channel;
+        }
+
+        void cancel() {
+            cancelled = true;
+            HardwareEncoder current = encoder;
+            encoder = null;
+            if (current != null) current.abort();
+        }
+
+        private void writeLine(String line) {
             try {
-                length = input.readInt();
-            } catch (IOException end) {
-                break;
+                channel.write(ByteBuffer.wrap((line + "\n").getBytes(StandardCharsets.UTF_8)));
+            } catch (IOException ignored) {
+                // the peer is gone
             }
-            if (length <= 0 || length > 512 * 1024 * 1024) {
-                event(output, "error", "invalid message length " + length);
-                break;
-            }
-            // One reusable buffer for frame data: allocating a multi-megabyte
-            // array per frame is most of the garbage this loop makes.
-            boolean isJson;
-            byte[] payload;
-            if (frameSize > 0 && length == frameSize) {
-                if (frameBuffer == null || frameBuffer.length != frameSize) frameBuffer = new byte[frameSize];
-                input.readFully(frameBuffer);
-                payload = frameBuffer;
-                isJson = false;
-            } else {
-                payload = new byte[length];
-                input.readFully(payload);
-                isJson = payload.length > 0 && payload[0] == '{';
-            }
+        }
+
+        private void event(String name, String message) {
             try {
-            if (isJson) {
-                JSONObject message = new JSONObject(new String(payload, StandardCharsets.UTF_8));
-                String command = message.optString("cmd");
+                JSONObject json = new JSONObject();
+                json.put("event", name);
+                if (message != null) json.put("message", message);
+                writeLine(json.toString());
+            } catch (Exception ignored) {
+                // the peer is gone
+            }
+        }
+
+        private boolean readFully(ByteBuffer target) throws IOException {
+            while (target.hasRemaining()) {
+                int read = channel.read(target);
+                if (read < 0) return false;
+            }
+            target.flip();
+            return true;
+        }
+
+        @Override
+        public void run() {
+            try {
+                while (running.get() && !finished) {
+                    header.clear();
+                    if (!readFully(header)) break;
+                    int length = header.getInt();
+                    if (length <= 0 || length > MAX_MESSAGE) {
+                        event("error", "invalid message length " + length);
+                        break;
+                    }
+                    ByteBuffer payload;
+                    boolean isFrame = started && frameSize > 0 && length == frameSize;
+                    if (isFrame) {
+                        if (frameBuffer == null || frameBuffer.capacity() != frameSize) {
+                            frameBuffer = ByteBuffer.allocateDirect(frameSize);
+                        }
+                        frameBuffer.clear();
+                        payload = frameBuffer;
+                    } else {
+                        payload = ByteBuffer.allocateDirect(length);
+                    }
+                    if (!readFully(payload)) break;
+                    if (isFrame) {
+                        encodeFrame(payload);
+                    } else {
+                        dispatch(StandardCharsets.UTF_8.decode(payload).toString());
+                    }
+                }
+            } catch (Exception error) {
+                event("error", String.valueOf(error.getMessage()));
+            } finally {
+                cancel();
+                closeQuietly(channel);
+                sessions.remove(this);
+                listener.onSessionCount(sessions.size());
+            }
+        }
+
+        private void encodeFrame(ByteBuffer yuv) throws IOException {
+            if (cancelled) {
+                event("aborted", null);
+                finished = true;
+                return;
+            }
+            long pts = Math.round(frameIndex * 1_000_000L / fps);
+            encoder.encodeDirect(yuv, pts);
+            frameIndex++;
+        }
+
+        private void dispatch(String text) {
+            JSONObject message;
+            try {
+                message = new JSONObject(text);
+            } catch (Exception error) {
+                event("error", "invalid JSON");
+                return;
+            }
+            String command = message.optString("cmd");
+            try {
                 switch (command) {
-                    case "hello": {
+                    case "hello":
                         if (!token.equals(message.optString("token"))) {
-                            event(output, "error", "invalid token");
+                            event("error", "invalid token");
+                            finished = true;
                             return;
                         }
                         authenticated = true;
-                        JSONObject hello = new JSONObject();
-                        hello.put("event", "hello");
-                        hello.put("app", "awa-hw-encoder");
-                        hello.put("port", port);
-                        hello.put("encoders", CodecCatalog.videoEncodersJson());
-                        writeLine(output, hello.toString());
-                        break;
-                    }
-                    case "list": {
-                        JSONObject list = new JSONObject();
-                        list.put("event", "encoders");
-                        list.put("encoders", CodecCatalog.videoEncodersJson());
-                        writeLine(output, list.toString());
-                        break;
-                    }
-                    case "start": {
-                        if (!authenticated) {
-                            event(output, "error", "say hello first");
-                            return;
-                        }
-                        int width = message.getInt("width");
-                        int height = message.getInt("height");
-                        if (width % 2 != 0 || height % 2 != 0 || width < 16 || height < 16) {
-                            event(output, "error", "width and height must be even and at least 16");
-                            return;
-                        }
-                        fps = message.optDouble("fps", 30);
-                        frameSize = width * height * 3 / 2;
-                        frameIndex = 0;
-                        File outputFile = new File(
-                                cacheDir,
-                                "hw-encoder-" + System.currentTimeMillis() + ".mp4");
-                        encoder = new HardwareEncoder(new HardwareEncoder.Listener() {
-                            @Override
-                            public void onProgress(long frames, long bytes, double speed) {
-                                listener.onProgress(frames, bytes, speed);
-                                try {
-                                    JSONObject progress = new JSONObject();
-                                    progress.put("event", "progress");
-                                    progress.put("frames", frames);
-                                    progress.put("bytes", bytes);
-                                    progress.put("fps", Math.round(speed * 10) / 10.0);
-                                    writeLine(output, progress.toString());
-                                } catch (Exception ignored) {
-                                    // a closed socket ends reporting
-                                }
-                            }
-
-                            @Override
-                            public void onInfo(String info) {
-                                listener.onStatus(info);
-                                try {
-                                    JSONObject status = new JSONObject();
-                                    status.put("event", "status");
-                                    status.put("message", info);
-                                    writeLine(output, status.toString());
-                                } catch (Exception ignored) {
-                                    // the peer is gone; the UI still shows it
-                                }
-                            }
-                        });
                         try {
-                            encoder.start(
-                                    message.optString("codec", "h264"),
-                                    message.optString("encoder", ""),
-                                    width,
-                                    height,
-                                    (int) Math.round(fps),
-                                    message.optInt("bitrate", 4_000_000),
-                                    message.optInt("keyframe", 2),
-                                    outputFile,
-                                    message.optBoolean("surface", true));
+                            JSONObject hello = new JSONObject();
+                            hello.put("event", "hello");
+                            hello.put("app", "awa-hw-encoder");
+                            hello.put("port", port);
+                            hello.put("encoders", CodecCatalog.videoEncodersJson());
+                            writeLine(hello.toString());
                         } catch (Exception error) {
-                            encoder = null;
-                            event(output, "error", "encoder start failed: " + error.getMessage());
-                            return;
+                            event("error", "cannot list encoders: " + error.getMessage());
                         }
-                        started = true;
-                        JSONObject ready = new JSONObject();
-                        ready.put("event", "started");
-                        ready.put("encoder", encoder.codecName());
-                        ready.put("frameSize", frameSize);
-                        ready.put("fps", fps);
-                        ready.put("surface", encoder.surfaceMode());
-                        writeLine(output, ready.toString());
-                        listener.onSession(true);
                         break;
-                    }
-                    case "end": {
-                        if (!started || encoder == null) {
-                            event(output, "error", "nothing to end");
-                            return;
+                    case "list":
+                        try {
+                            JSONObject list = new JSONObject();
+                            list.put("event", "encoders");
+                            list.put("encoders", CodecCatalog.videoEncodersJson());
+                            writeLine(list.toString());
+                        } catch (Exception error) {
+                            event("error", "cannot list encoders: " + error.getMessage());
                         }
-                        HardwareEncoder finished = encoder;
-                        encoder = null;
-                        started = false;
-                        // Some encoders never report end of stream at high
-                        // resolutions, so finalisation is bounded and the file
-                        // is delivered either way.
-                        final String[] finishError = {null};
-                        Thread worker = new Thread(() -> {
-                            try {
-                                finished.finish();
-                            } catch (Exception error) {
-                                finishError[0] = String.valueOf(error.getMessage());
-                            }
-                        }, "awa-encoder-finish");
-                        worker.start();
-                        worker.join(30_000);
-                        if (worker.isAlive()) {
-                            event(output, "warning", "finalisation timed out; delivering the partial file");
-                            finished.release();
-                        }
-                        if (finishError[0] != null) {
-                            event(output, "warning", "finish reported: " + finishError[0]);
-                        }
-                        File file = finished.outputFile();
-                        JSONObject header = new JSONObject();
-                        header.put("event", "file");
-                        header.put("bytes", file.length());
-                        header.put("frames", finished.frameCount());
-                        writeLine(output, header.toString());
-                        try (FileInputStream stream = new FileInputStream(file)) {
-                            byte[] buffer = new byte[64 * 1024];
-                            int read;
-                            while ((read = stream.read(buffer)) > 0) output.write(buffer, 0, read);
-                            output.flush();
-                        }
-                        //noinspection ResultOfMethodCallIgnored
-                        file.delete();
-                        event(output, "done", null);
-                        listener.onSession(false);
                         break;
-                    }
-                    case "abort": {
-                        if (encoder != null) {
-                            encoder.abort();
-                            encoder = null;
-                        }
-                        started = false;
-                        event(output, "aborted", null);
+                    case "start":
+                        start(message);
                         break;
-                    }
+                    case "end":
+                        end();
+                        break;
+                    case "abort":
+                        cancel();
+                        event("aborted", null);
+                        break;
                     default:
-                        event(output, "error", "unknown command " + command);
+                        event("error", "unknown command " + command);
                 }
-            } else {
-                if (!started || encoder == null) {
-                    event(output, "error", "no active encoder for frame data");
-                    return;
-                }
-                if (payload.length != frameSize) {
-                    event(output, "error", "frame size " + payload.length + " != " + frameSize);
-                    return;
-                }
-                if (cancelled) {
-                    event(output, "aborted", null);
-                    return;
-                }
-                long pts = Math.round(frameIndex * 1_000_000L / fps);
-                encoder.encode(payload, pts);
-                frameIndex++;
-            }
             } catch (Exception error) {
-                event(output, "error", String.valueOf(error.getMessage()));
-                if (encoder != null) {
-                    encoder.abort();
-                    encoder = null;
-                }
-                started = false;
+                event("error", String.valueOf(error.getMessage()));
             }
         }
-        if (encoder != null) {
-            encoder.abort();
-            encoder = null;
+
+        private void start(JSONObject message) throws Exception {
+            if (!authenticated) {
+                event("error", "say hello first");
+                return;
+            }
+            if (encoder != null) {
+                event("error", "a job is already running on this connection");
+                return;
+            }
+            int width = message.getInt("width");
+            int height = message.getInt("height");
+            if (width % 2 != 0 || height % 2 != 0 || width < 16 || height < 16) {
+                event("error", "width and height must be even and at least 16");
+                return;
+            }
+            fps = message.optDouble("fps", 30);
+            frameSize = width * height * 3 / 2;
+            frameIndex = 0;
+            cancelled = false;
+            java.io.File outputFile = new java.io.File(cacheDir, "hw-encoder-" + System.currentTimeMillis() + ".mp4");
+            HardwareEncoder created = new HardwareEncoder(new HardwareEncoder.Listener() {
+                @Override
+                public void onProgress(long frames, long bytes, double speed) {
+                    listener.onProgress(frames, bytes, speed);
+                    try {
+                        JSONObject progress = new JSONObject();
+                        progress.put("event", "progress");
+                        progress.put("frames", frames);
+                        progress.put("bytes", bytes);
+                        progress.put("fps", Math.round(speed * 10) / 10.0);
+                        writeLine(progress.toString());
+                    } catch (Exception ignored) {
+                        // the peer is gone
+                    }
+                }
+
+                @Override
+                public void onInfo(String info) {
+                    listener.onStatus(info);
+                    event("status", info);
+                }
+            });
+            try {
+                created.start(
+                        message.optString("codec", "h264"),
+                        message.optString("encoder", ""),
+                        width, height, (int) Math.round(fps),
+                        message.optInt("bitrate", 4_000_000),
+                        message.optInt("keyframe", 2),
+                        outputFile,
+                        message.optBoolean("surface", true));
+            } catch (Exception error) {
+                created.abort();
+                event("error", "encoder start failed: " + error.getMessage());
+                return;
+            }
+            encoder = created;
+            started = true;
+            try {
+                JSONObject ready = new JSONObject();
+                ready.put("event", "started");
+                ready.put("encoder", created.codecName());
+                ready.put("frameSize", frameSize);
+                ready.put("fps", fps);
+                ready.put("surface", created.surfaceMode());
+                writeLine(ready.toString());
+            } catch (Exception ignored) {
+                // the peer is gone
+            }
         }
-    }
 
-    private static void writeLine(OutputStream output, String line) throws IOException {
-        output.write((line + "\n").getBytes(StandardCharsets.UTF_8));
-        output.flush();
-    }
-
-    private static void event(OutputStream output, String name, String message) {
-        try {
-            JSONObject json = new JSONObject();
-            json.put("event", name);
-            if (message != null) json.put("message", message);
-            writeLine(output, json.toString());
-        } catch (Exception ignored) {
-            // the peer is gone
+        private void end() throws Exception {
+            HardwareEncoder finishedEncoder = encoder;
+            if (!started || finishedEncoder == null) {
+                event("error", "nothing to end");
+                return;
+            }
+            encoder = null;
+            started = false;
+            final String[] finishError = {null};
+            Thread worker = new Thread(() -> {
+                try {
+                    finishedEncoder.finish();
+                } catch (Exception error) {
+                    finishError[0] = String.valueOf(error.getMessage());
+                }
+            }, "awa-encoder-finish");
+            worker.start();
+            worker.join(30_000);
+            if (worker.isAlive()) {
+                event("warning", "finalisation timed out; delivering the partial file");
+                finishedEncoder.release();
+            }
+            if (finishError[0] != null) event("warning", "finish reported: " + finishError[0]);
+            java.io.File file = finishedEncoder.outputFile();
+            try {
+                JSONObject header = new JSONObject();
+                header.put("event", "file");
+                header.put("bytes", file.length());
+                header.put("frames", finishedEncoder.frameCount());
+                writeLine(header.toString());
+                java.io.FileInputStream stream = new java.io.FileInputStream(file);
+                try {
+                    byte[] chunk = new byte[256 * 1024];
+                    int read;
+                    while ((read = stream.read(chunk)) > 0) {
+                        ByteBuffer out = ByteBuffer.wrap(chunk, 0, read);
+                        while (out.hasRemaining()) channel.write(out);
+                    }
+                } finally {
+                    stream.close();
+                }
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+                event("done", null);
+            } finally {
+                finished = true;
+            }
         }
     }
 }

@@ -9,6 +9,8 @@ import android.media.MediaMuxer;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Hardware H.264/H.265 encoder: raw YUV420 planar frames in, a video-only MP4
@@ -37,6 +39,9 @@ public final class HardwareEncoder {
     private EglFrameSink frameSink;
     private android.view.Surface inputSurface;
     private boolean surfaceMode;
+    private boolean asyncMode;
+    private final CountDownLatch endOfStream = new CountDownLatch(1);
+    private volatile String asyncError;
 
     public boolean surfaceMode() {
         return surfaceMode;
@@ -101,6 +106,41 @@ public final class HardwareEncoder {
         if (useSurface) {
             inputSurface = codec.createInputSurface();
             frameSink = new EglFrameSink(inputSurface, width, height);
+            // Asynchronous output: the muxer runs on the codec's own thread
+            // while we keep drawing the next frames.
+            asyncMode = true;
+            android.os.HandlerThread thread = new android.os.HandlerThread("awa-encoder-codec");
+            thread.start();
+            codec.setCallback(new MediaCodec.Callback() {
+                @Override
+                public void onInputBufferAvailable(MediaCodec codec, int index) {
+                    // Surface input carries no input buffers.
+                }
+
+                @Override
+                public void onOutputBufferAvailable(MediaCodec codec, int index, MediaCodec.BufferInfo info) {
+                    try {
+                        handleOutput(index, info);
+                    } catch (IOException error) {
+                        asyncError = error.getMessage();
+                    }
+                }
+
+                @Override
+                public void onError(MediaCodec codec, MediaCodec.CodecException error) {
+                    asyncError = error.getDiagnosticInfo();
+                    endOfStream.countDown();
+                }
+
+                @Override
+                public void onOutputFormatChanged(MediaCodec codec, MediaFormat format) {
+                    try {
+                        onFormat(format);
+                    } catch (IOException error) {
+                        asyncError = error.getMessage();
+                    }
+                }
+            }, new android.os.Handler(thread.getLooper()));
         }
         codec.start();
         muxer = new MediaMuxer(output.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
@@ -149,6 +189,22 @@ public final class HardwareEncoder {
         }
     }
 
+    /** Encode one frame that arrived in a direct buffer (no byte[] copy). */
+    public void encodeDirect(ByteBuffer yuv420p, long presentationTimeUs) throws IOException {
+        if (surfaceMode) {
+            frameSink.drawDirect(yuv420p, presentationTimeUs);
+            frames++;
+            if (System.currentTimeMillis() - startedAt >= 1000 && frames % 10 == 0) {
+                double seconds = (System.currentTimeMillis() - startedAt) / 1000.0;
+                listener.onProgress(frames, bytes, frames / Math.max(0.001, seconds));
+            }
+            return;
+        }
+        byte[] copy = new byte[yuv420p.remaining()];
+        yuv420p.get(copy);
+        encode(copy, presentationTimeUs);
+    }
+
     private static void copyPlane(Image.Plane plane, byte[] source, int sourceOffset, int width, int height) {
         ByteBuffer buffer = plane.getBuffer();
         int rowStride = plane.getRowStride();
@@ -172,6 +228,27 @@ public final class HardwareEncoder {
                 if (target < buffer.capacity()) buffer.put(target, source[sourceOffset + row * width + col]);
             }
         }
+    }
+
+    private void onFormat(MediaFormat format) throws IOException {
+        if (muxerStarted) throw new IOException("the output format changed twice");
+        trackIndex = muxer.addTrack(format);
+        muxer.start();
+        muxerStarted = true;
+    }
+
+    private void handleOutput(int index, MediaCodec.BufferInfo info) throws IOException {
+        ByteBuffer buffer = codec.getOutputBuffer(index);
+        if (buffer != null && info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+            buffer.position(info.offset);
+            buffer.limit(info.offset + info.size);
+            if (muxerStarted) {
+                muxer.writeSampleData(trackIndex, buffer, info);
+                bytes += info.size;
+            }
+        }
+        codec.releaseOutputBuffer(index, false);
+        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) endOfStream.countDown();
     }
 
     private void drain(boolean endOfStream) throws IOException {
@@ -216,7 +293,13 @@ public final class HardwareEncoder {
         if (surfaceMode) {
             codec.signalEndOfInputStream();
             listener.onInfo("end of stream signalled after " + frames + " frames");
-            drain(true);
+            if (asyncMode) {
+                boolean waited = endOfStream.await(15, TimeUnit.SECONDS);
+                if (!waited) listener.onInfo("no end of stream from the encoder; closing anyway");
+                if (asyncError != null) listener.onInfo("encoder error: " + asyncError);
+            } else {
+                drain(true);
+            }
             release();
             listener.onInfo("encoded " + frames + " frames, " + bytes + " bytes (surface input)");
             return;

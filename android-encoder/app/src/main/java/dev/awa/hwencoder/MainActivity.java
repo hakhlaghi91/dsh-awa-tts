@@ -41,6 +41,11 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         token = randomToken();
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
         setContentView(buildUi());
         startServer();
         showEncoders();
@@ -102,7 +107,7 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
         cancelButton.setText("لغو عملیات");
         cancelButton.setEnabled(false);
         cancelButton.setOnClickListener(v -> {
-            if (server != null) server.cancelCurrentJob();
+            if (server != null) server.cancelCurrentJobs();
         });
         root.addView(cancelButton);
 
@@ -196,15 +201,18 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
     }
 
     @Override
-    public void onSession(boolean active) {
+    public void onSessionCount(int count) {
         runOnUiThread(() -> {
-            cancelButton.setEnabled(active);
-            if (active) {
-                sessionStartedAt = System.currentTimeMillis();
-                sessionFrames = 0;
-                sessionView.setText("نشست فعال است");
+            cancelButton.setEnabled(count > 0);
+            if (count > 0) {
+                if (sessionStartedAt == 0) sessionStartedAt = System.currentTimeMillis();
+                sessionView.setText(count + " نشست فعال");
+                // Keep the process alive while a render runs.
+                EncoderService.start(this);
             } else {
+                sessionStartedAt = 0;
                 sessionView.setText("نشستی در جریان نیست");
+                EncoderService.stop(this);
             }
         });
     }
@@ -223,6 +231,7 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
     @Override
     protected void onDestroy() {
         if (server != null) server.stop();
+        EncoderService.stop(this);
         super.onDestroy();
     }
 }

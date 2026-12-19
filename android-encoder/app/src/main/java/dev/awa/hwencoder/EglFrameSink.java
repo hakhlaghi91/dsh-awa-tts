@@ -173,14 +173,40 @@ public final class EglFrameSink {
                 ByteBuffer.wrap(data, offset, planeWidth * planeHeight));
     }
 
+    /** Upload one plane straight from the direct frame buffer (no copy). */
+    private void uploadDirect(int texture, ByteBuffer frame, int offset, int planeWidth, int planeHeight) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        int limit = frame.limit();
+        frame.position(offset).limit(offset + planeWidth * planeHeight);
+        GLES20.glTexSubImage2D(
+                GLES20.GL_TEXTURE_2D, 0, 0, 0, planeWidth, planeHeight,
+                GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, frame);
+        frame.limit(limit).position(0);
+    }
+
+    /** Upload one YUV420 planar frame held in a direct buffer and present it. */
+    public void drawDirect(ByteBuffer yuv420p, long presentationTimeUs) {
+        int base = yuv420p.position();
+        int chromaSize = (width / 2) * (height / 2);
+        uploadDirect(textureY, yuv420p, base, width, height);
+        uploadDirect(textureU, yuv420p, base + width * height, width / 2, height / 2);
+        uploadDirect(textureV, yuv420p, base + width * height + chromaSize, width / 2, height / 2);
+        present(presentationTimeUs);
+    }
+
     /** Upload one YUV420 planar frame and present it to the encoder. */
     public void draw(byte[] yuv420p, long presentationTimeUs) {
-        GLES20.glViewport(0, 0, width, height);
-        GLES20.glUseProgram(program);
-
         upload(textureY, yuv420p, 0, width, height);
         upload(textureU, yuv420p, width * height, width / 2, height / 2);
         upload(textureV, yuv420p, width * height + (width / 2) * (height / 2), width / 2, height / 2);
+        present(presentationTimeUs);
+    }
+
+    /** The draw call itself: textures are bound, the quad goes to the encoder. */
+    private void present(long presentationTimeUs) {
+        GLES20.glViewport(0, 0, width, height);
+        GLES20.glUseProgram(program);
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureY);
