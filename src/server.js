@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AwaError, statusForError, toErrorJson } from './errors.js'
 import { JobManager } from './jobs.js'
@@ -171,6 +172,29 @@ export function createHandler({
       method: 'GET',
       path: /^\/assets\/video\.js$/,
       handler: () => staticFile('video.js', 'text/javascript; charset=utf-8'),
+    },
+    {
+      method: 'GET',
+      // The built Android encoder APK, so it can be fetched with a browser
+      // instead of copying it through a file manager.
+      path: /^\/api\/builds\/([\w.-]+\.apk)$/,
+      handler: async ({ params }) => {
+        const name = params[0]
+        const file = join(dirname(publicDir), 'android-encoder', 'dist', name)
+        try {
+          return {
+            raw: {
+              buffer: await readFile(file),
+              contentType: 'application/vnd.android.package-archive',
+              fileName: name,
+              disposition: 'attachment',
+              headers: { 'cache-control': 'no-store' },
+            },
+          }
+        } catch {
+          throw new AwaError('NOT_FOUND', `No build named "${name}".`)
+        }
+      },
     },
     {
       method: 'GET',
