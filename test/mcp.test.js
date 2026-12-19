@@ -81,7 +81,10 @@ describe('Awa MCP server', () => {
     const names = list.result.tools.map((tool) => tool.name)
     assert.ok(names.includes('speech_create'))
     assert.ok(names.includes('video_render_hardware'))
-    assert.ok(names.length >= 20)
+    assert.ok(names.includes('subtitles_transcribe'))
+    assert.ok(names.includes('subtitles_ass'))
+    assert.ok(names.includes('video_compress'))
+    assert.ok(names.length >= 30)
 
     const resources = await mcp.request(3, 'resources/list')
     assert.ok(resources.result.resources.some((resource) => resource.uri === 'awa://openapi'))
@@ -92,6 +95,14 @@ describe('Awa MCP server', () => {
     assert.equal(health.result.isError, undefined)
     const payload = JSON.parse(health.result.content[0].text)
     assert.equal(payload.ok, true)
+  })
+
+  it('lists the speech engines through the new tool', async () => {
+    const result = await mcp.request(7, 'tools/call', { name: 'subtitles_stt_engines', arguments: {} })
+    const payload = JSON.parse(result.result.content[0].text)
+    const ids = payload.engines.map((engine) => engine.id)
+    for (const id of ['vosk-fa', 'vosk-en', 'faster-whisper', 'whisper-fa']) assert.ok(ids.includes(id))
+    assert.ok(Object.keys(payload.styles).length >= 10)
   })
 
   it('reports tool errors instead of crashing', async () => {

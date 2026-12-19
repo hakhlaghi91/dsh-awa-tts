@@ -147,6 +147,72 @@ export const tools = [
     run: (client, args) => client.request('POST', '/api/translate', { body: args }),
   },
   {
+    name: 'subtitles_transcribe',
+    title: 'Transcribe speech to subtitles',
+    description:
+      'Run on-device speech to text over a project media file or a video URL. Engines: vosk-fa (fastest), vosk-en, faster-whisper (multilingual) or whisper-fa (most accurate Persian). Returns SRT, ASS and the cue count; with a projectId it can also save them.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: string('Project whose media is transcribed (optional when url is given).'),
+        url: string('Video URL to download audio from (optional when projectId is given).'),
+        engine: {
+          type: 'string',
+          enum: ['vosk-fa', 'vosk-en', 'faster-whisper', 'whisper-fa'],
+          description: 'Speech to text engine.',
+        },
+        language: string('Language hint for multilingual engines.'),
+        style: string('Caption style for the ASS output (see subtitles_stt_engines).'),
+        save: boolean('Save the SRT and ASS into the project (default true).'),
+        width: integer('Script width for the ASS (default 1080).'),
+        height: integer('Script height for the ASS (default 1920).'),
+      },
+    },
+    run: (client, args) => client.request('POST', '/api/subtitles/transcribe', { body: args }),
+  },
+  {
+    name: 'subtitles_ass',
+    title: 'Style subtitles as ASS',
+    description:
+      'Turn SRT (or a project subtitle file) into styled ASS with a caption animation: classic, highlight, words, karaoke, bounce, zoom, rainbow, typewriter, pop, fade, slide, shake or box.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: string('Project whose subtitles are styled (optional when srt is given).'),
+        srt: string('SRT text to style.'),
+        style: string('Caption style id.'),
+        width: integer('Script width (default 1080).'),
+        height: integer('Script height (default 1920).'),
+      },
+    },
+    run: (client, args) => client.request('POST', '/api/subtitles/ass', { body: args }),
+  },
+  {
+    name: 'subtitles_stt_engines',
+    title: 'List speech engines and caption styles',
+    description: 'The STT engines installed on this device with their language, and every caption style.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (client) => client.request('GET', '/api/subtitles/stt-engines'),
+  },
+  {
+    name: 'video_compress',
+    title: 'Compress a render',
+    description:
+      'Re-encode a project render with AV1 (smallest) or VP9 (most compatible) as a background task. Returns a task id for video_task_status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: string('Project id.'),
+        file: string('Render file name (defaults to the latest render).'),
+        codec: { type: 'string', enum: ['av1', 'vp9'], description: 'Target codec.' },
+        crf: integer('Quality 18..60; lower is better and bigger.'),
+      },
+      required: ['projectId'],
+    },
+    run: (client, { projectId, ...body }) =>
+      client.request('POST', `/api/video/projects/${encodeURIComponent(projectId)}/compress`, { body }),
+  },
+  {
     name: 'srt_parse',
     title: 'Parse an SRT',
     description: 'Validate and normalise an SRT into cues.',

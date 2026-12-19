@@ -886,3 +886,25 @@ For a safe end-to-end run without keys:
 ```bash
 curl -s -X PATCH $BASE/api/settings -H 'content-type: application/json' -d '{"mock":true}'
 ```
+
+## Speech to text and caption styles
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/subtitles/stt-engines` | Installed STT engines (with language) and every caption style |
+| POST | `/api/subtitles/transcribe` | Transcribe a project's media or a video URL: `{ projectId \| url, engine, language?, style?, save?, width?, height? }` returns `srt`, `ass`, `cues`, `seconds` |
+| POST | `/api/subtitles/ass` | Restyle SRT (or a project's subtitles) into ASS: `{ projectId?, srt?, style, width?, height? }` |
+
+Engines: `vosk-fa` (fastest), `vosk-en`, `faster-whisper` (multilingual, auto language) and `whisper-fa` (Persian fine-tune, most accurate). Engines run locally; word timings are used by the karaoke caption styles.
+
+Caption styles: `classic`, `highlight`, `words`, `karaoke`, `bounce`, `zoom`, `rainbow`, `typewriter`, `pop`, `fade`, `slide`, `shake`, `box`.
+
+## Compressing a render
+
+`POST /api/video/projects/{id}/compress` with `{ file?, codec: "av1" | "vp9", crf? }` starts a background task (poll `/api/video/tasks/{id}`) that re-encodes a render and adds the smaller file to the project's renders.
+
+## Hardware render
+
+`POST /api/video/projects/{id}/render-hardware` with `{ token?, quality?, codec?, bitrate?, fps?, input?: "file" | "frames", burnSubtitles? }` encodes with the Android MediaCodec app when it is reachable. The app announces its token to `POST /api/video/hw-encoder/announce`; `GET /api/video/hw-encoder` says whether one is known. `input: "file"` (default) sends the rendered file once and lets the app decode and encode locally; `input: "frames"` streams raw frames.
+
+The same features are exposed over MCP (`awa` server in `mcp/`): `subtitles_transcribe`, `subtitles_ass`, `subtitles_stt_engines`, `video_compress`, `video_render_hardware`, `video_task_status`.
