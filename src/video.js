@@ -1543,12 +1543,24 @@ export function videoRoutes({ videoStore }) {
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const outFile = `render-${stamp}.mp4`
         const outPath = join(dir, outFile)
-        const args = ['-y', '-loglevel', 'error', '-r', String(fps), '-f', codec, '-i', inputPath]
-        if (audioFile) args.push('-i', audioFile)
-        args.push('-map', '0:v:0')
-        if (audioFile) args.push('-map', '1:a:0', '-c:a', 'aac', '-b:a', '192k')
-        args.push('-c:v', 'copy', outPath)
-        await runFfmpeg(args, { cwd: dir })
+        // Raw Annex-B has no container duration, so -shortest cannot bound the
+        // audio there: the video is muxed first, probed, then cut with -t.
+        const videoOnly = join(dir, `video-only-${Date.now()}.mp4`)
+        await runFfmpeg(
+          ['-y', '-loglevel', 'error', '-r', String(fps), '-f', codec, '-i', inputPath, '-c:v', 'copy', videoOnly],
+          { cwd: dir },
+        )
+        const videoProbe = await ffprobeJson(videoOnly).catch(() => null)
+        const videoDuration = Number(videoProbe?.format?.duration ?? 0) || 0
+        if (audioFile) {
+          const args = ['-y', '-loglevel', 'error', '-i', videoOnly, '-i', audioFile, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k']
+          if (videoDuration > 0) args.push('-t', String(videoDuration))
+          args.push(outPath)
+          await runFfmpeg(args, { cwd: dir })
+          await rm(videoOnly, { force: true })
+        } else {
+          await rename(videoOnly, outPath)
+        }
         const probe = await ffprobeJson(outPath).catch(() => null)
         const render = {
           file: outFile,
@@ -1629,6 +1641,8 @@ export function videoRoutes({ videoStore }) {
             if (audioFile) muxArgs.push('-i', audioFile)
             muxArgs.push('-map', '0:v:0')
             if (audioFile) muxArgs.push('-map', '1:a:0', '-c:a', 'aac', '-b:a', '192k')
+            const hwDuration = Number((await ffprobeJson(hwFile).catch(() => null))?.format?.duration ?? 0)
+            if (audioFile && hwDuration > 0) muxArgs.push('-t', String(hwDuration))
             muxArgs.push('-c:v', 'copy', finalPath)
             await runFfmpeg(muxArgs, { cwd: dir })
             await rm(hwFile, { force: true })
