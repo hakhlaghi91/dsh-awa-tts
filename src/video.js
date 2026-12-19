@@ -1670,6 +1670,52 @@ export function videoRoutes({ videoStore }) {
       },
     },
     {
+      method: 'POST',
+      // Re-encode an existing render with a modern codec to shrink it. Runs as
+      // a task; AV1 (SVT-AV1) is the smallest, VP9 the most compatible.
+      path: /^\/api\/video\/projects\/([^/]+)\/compress$/,
+      handler: async ({ params, body }) => {
+        const project = videoStore.require(params[0])
+        const dir = videoStore.dir(project.id)
+        const file = String(body.file ?? project.renders?.[0]?.file ?? '')
+        if (!file || !project.renders?.some((render) => render.file === file)) {
+          throw new AwaError('VALIDATION_ERROR', 'A render of this project is required.', {
+            field: 'file',
+          })
+        }
+        const codec = body.codec === 'vp9' ? 'vp9' : 'av1'
+        const crf = Math.min(60, Math.max(18, Number(body.crf) || (codec === 'vp9' ? 34 : 40)))
+        const task = videoStore.startTask('compress', async (push) => {
+          const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+          const outFile = `compressed-${codec}-${stamp}.${codec === 'vp9' ? 'webm' : 'mp4'}`
+          const outPath = join(dir, outFile)
+          push(`compressing ${file} to ${codec} (crf ${crf})`)
+          const args =
+            codec === 'vp9'
+              ? ['-y', '-loglevel', 'error', '-i', join(dir, file), '-c:v', 'libvpx-vp9', '-crf', String(crf), '-b:v', '0', '-row-mt', '1', '-cpu-used', '4', '-c:a', 'libopus', '-b:a', '128k', outPath]
+              : ['-y', '-loglevel', 'error', '-i', join(dir, file), '-c:v', 'libsvtav1', '-crf', String(crf), '-preset', '8', '-c:a', 'aac', '-b:a', '128k', outPath]
+          await runFfmpeg(args, { cwd: dir })
+          const sourceBytes = project.renders.find((render) => render.file === file)?.bytes ?? 0
+          const bytes = (await stat(outPath)).size
+          const probe = await ffprobeJson(outPath).catch(() => null)
+          const render = {
+            file: outFile,
+            bytes,
+            codec,
+            compressedFrom: file,
+            duration: Number(probe?.format?.duration ?? 0) || null,
+            createdAt: nowIso(),
+            url: `/api/video/projects/${project.id}/renders/${outFile}`,
+          }
+          project.renders = [render, ...(project.renders ?? [])].slice(0, 20)
+          await videoStore.save(project)
+          push(`done: ${Math.round(sourceBytes / 1024)} KB -> ${Math.round(bytes / 1024)} KB`)
+          return render
+        })
+        return { ok: true, task: { id: task.id, kind: task.kind, status: task.status } }
+      },
+    },
+    {
       method: 'GET',
       path: /^\/api\/video\/projects\/([^/]+)\/renders\/([\w.\-]+)$/,
       handler: async ({ params, request, response }) => {

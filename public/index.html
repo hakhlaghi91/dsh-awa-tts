@@ -572,6 +572,8 @@
                   <option value="480">۴۸۰p</option>
                   <option value="720">۷۲۰p</option>
                   <option value="1080" selected>۱۰۸۰p</option>
+                  <option value="1440">۱۴۴۰p</option>
+                  <option value="2160">۴K</option>
                 </select>
               </label>
               <label class="field small">
@@ -579,6 +581,16 @@
                 <select id="renderCodec">
                   <option value="h264" selected>H.264 · سازگار</option>
                   <option value="hevc">HEVC · سریع</option>
+                </select>
+              </label>
+              <label class="field small">
+                <span>نرخ فریم</span>
+                <select id="renderFps">
+                  <option value="24">۲۴ fps</option>
+                  <option value="25">۲۵ fps</option>
+                  <option value="30" selected>۳۰ fps</option>
+                  <option value="50">۵۰ fps</option>
+                  <option value="60">۶۰ fps</option>
                 </select>
               </label>
               <label class="field small">
@@ -612,6 +624,16 @@
                 <input id="hwToken" type="text" dir="ltr" placeholder="از اپ Awa HW Encoder" />
               </label>
               <button id="renderHardware" class="btn" type="button">رندر سخت‌افزاری (MediaCodec)</button>
+            </div>
+            <div class="row hw-render-row">
+              <label class="field small">
+                <span>فشرده‌سازی خروجی</span>
+                <select id="compressCodec">
+                  <option value="av1" selected>AV1 · کوچک‌ترین</option>
+                  <option value="vp9">VP9 · سازگارتر</option>
+                </select>
+              </label>
+              <button id="compressRender" class="btn ghost" type="button">فشرده‌سازی آخرین رندر</button>
             </div>
             <p id="renderEstimate" class="muted small"></p>
             <p id="renderFontStatus" class="muted small"></p>

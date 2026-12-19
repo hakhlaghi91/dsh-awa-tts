@@ -1201,15 +1201,44 @@ function updateRenderEstimate() {
   const duration = Number(project?.media?.video?.duration ?? 0)
   const sourceHeight = Number(project?.media?.video?.height ?? 0)
   const targetHeight = Number($v('#renderQuality').value) || 720
+  const fps = Number($v('#renderFps')?.value) || 30
   if (!duration || !sourceHeight) {
     node.textContent = ''
     return
   }
   const height = Math.min(sourceHeight, targetHeight)
-  const bitrate = chosenBitrate(height)
+  const bitrate = chosenBitrate(height, fps)
   const videoBytes = (bitrate / 8) * duration
   const audioBytes = (192_000 / 8) * duration
   node.textContent = `حجم تقریبی خروجی: ${formatSize(videoBytes + audioBytes)} · ${(bitrate / 1e6).toFixed(1)} Mbps · ${Math.round(height)}p`
+}
+
+async function compressLatestRender() {
+  if (!videoState.projectId) return toast('اول یک پروژه بسازید', 'bad')
+  const latest = videoState.project?.renders?.[0]
+  if (!latest) return toast('هنوز رندری برای این پروژه نیست', 'bad')
+  const button = $v('#compressRender')
+  button.disabled = true
+  vSet('#renderStatus', `در حال فشرده‌سازی ${latest.file}…`)
+  try {
+    const response = await api('POST', `/api/video/projects/${videoState.projectId}/compress`, {
+      file: latest.file,
+      codec: $v('#compressCodec').value,
+    })
+    const task = await pollTask(response.task.id, (current) => {
+      vSet('#renderStatus', (current.log?.slice(-1)[0] ?? 'در حال کار…').slice(0, 170))
+    })
+    if (task.status !== 'done') throw new Error(task.error ?? 'فشرده‌سازی ناموفق بود')
+    const render = task.result ?? {}
+    vSet('#renderStatus', `فشرده‌سازی کامل شد · ${formatSize(render.bytes ?? 0)}`)
+    toast('فایل فشرده شد', 'ok')
+    await selectProject(videoState.projectId)
+  } catch (error) {
+    vSet('#renderStatus', '')
+    showError(error)
+  } finally {
+    button.disabled = false
+  }
 }
 
 async function renderHardware() {
@@ -1224,6 +1253,7 @@ async function renderHardware() {
       codec: $v('#renderCodec').value,
       quality: Number($v('#renderQuality').value),
       bitrate: Number($v('#renderBitrate').value) || undefined,
+      fps: Number($v('#renderFps')?.value) || undefined,
       burnSubtitles: $v('#burnSubtitles').checked,
     })
     const task = await pollTask(response.task.id, (current) => {
@@ -1253,7 +1283,7 @@ async function renderVideo() {
   const project = videoState.project
   if (!project?.media?.video) return toast('اول ویدیو را وارد کنید', 'bad')
   const targetHeight = Number($v('#renderQuality').value) || 720
-  const fps = 30
+  const fps = Math.min(60, Math.max(1, Number($v('#renderFps')?.value) || 30))
   const source = $v('#videoPreview')
   const sourceWidth = project.media.video.width ?? source.videoWidth
   const sourceHeight = project.media.video.height ?? source.videoHeight
@@ -1663,6 +1693,8 @@ function bindVideoTab() {
   })
   $v('#renderQuality').addEventListener('change', updateRenderEstimate)
   $v('#renderBitrate').addEventListener('change', updateRenderEstimate)
+  $v('#renderFps').addEventListener('change', updateRenderEstimate)
+  $v('#compressRender').addEventListener('click', () => compressLatestRender())
   $v('#renderHardware').addEventListener('click', () => renderHardware())
   $v('#renderVideo').addEventListener('click', () => renderVideo())
   $v('#cancelRender').addEventListener('click', () => {
