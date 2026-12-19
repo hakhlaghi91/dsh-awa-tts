@@ -1239,6 +1239,20 @@ async function loadSttEnginesInto(select) {
     option.disabled = !engine.available
     select.append(option)
   }
+  // The caption styles come from the server so both lists stay in one place.
+  const styleSelect = $v('#autoStyle')
+  if (styleSelect && response.styles) {
+    const current = styleSelect.value
+    styleSelect.innerHTML = ''
+    for (const [id, style] of Object.entries(response.styles)) {
+      const option = document.createElement('option')
+      option.value = id
+      option.textContent = style.label
+      option.title = style.description
+      styleSelect.append(option)
+    }
+    if (response.styles[current]) styleSelect.value = current
+  }
 }
 
 async function autoGenerateSubtitles() {
