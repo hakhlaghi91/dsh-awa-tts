@@ -1,0 +1,266 @@
+/**
+ * Speech to text engines for the editor.
+ *
+ * Four engines run locally on the phone:
+ *   vosk-fa        small Persian Vosk model (fastest)
+ *   vosk-en        small English Vosk model
+ *   faster-whisper multilingual Whisper through CTranslate2
+ *   whisper-fa     Whisper base fine-tuned on Persian, through whisper.cpp
+ *
+ * Every engine returns cues: {start, end, text, words?} in seconds, where
+ * `words` (when the engine gives them) is [{start, end, text}].
+ *
+ * @module asr
+ */
+
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { AwaError } from './errors.js'
+
+/** Run FFmpeg and reject with its stderr tail when it fails. */
+function runFfmpeg(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', args)
+    let error = ''
+    child.stderr.on('data', (chunk) => {
+      error += String(chunk)
+    })
+    child.once('error', reject)
+    child.once('exit', (code) => {
+      if (code === 0) resolve()
+      else reject(new AwaError('FFMPEG_FAILED', `FFmpeg failed: ${error.slice(-500)}`))
+    })
+  })
+}
+
+export const ASR_PYTHON = '/root/asr-venv/bin/python'
+export const WHISPER_CLI = '/root/projects/whisper.cpp/build/bin/whisper-cli'
+
+/** Engine table: what each one runs and where its model lives. */
+export const STT_ENGINES = {
+  'vosk-fa': {
+    label: 'Vosk فارسی · سریع',
+    language: 'fa',
+    kind: 'vosk',
+    model: '/root/models/vosk-small-fa',
+  },
+  'vosk-en': {
+    label: 'Vosk انگلیسی · سریع',
+    language: 'en',
+    kind: 'vosk',
+    model: '/root/models/vosk-small-en',
+  },
+  'faster-whisper': {
+    label: 'Faster Whisper · چندزبانه',
+    language: null,
+    kind: 'faster-whisper',
+    model: 'base',
+  },
+  'whisper-fa': {
+    label: 'Whisper فارسی · دقیق',
+    language: 'fa',
+    kind: 'whisper.cpp',
+    model: '/root/models/whisper-base-fa-q8.bin',
+  },
+}
+
+/** The engines with whether they can run here and now. */
+export function sttEngines() {
+  return Object.entries(STT_ENGINES).map(([id, engine]) => ({
+    id,
+    label: engine.label,
+    language: engine.language,
+    kind: engine.kind,
+    available:
+      engine.kind === 'whisper.cpp'
+        ? existsSync(WHISPER_CLI) && existsSync(engine.model)
+        : engine.kind === 'faster-whisper'
+          ? existsSync(ASR_PYTHON)
+          : existsSync(ASR_PYTHON) && existsSync(engine.model),
+  }))
+}
+
+/** Run one engine over a 16 kHz mono WAV and return its cues. */
+export async function transcribeWav({ wavPath, engineId, language }) {
+  const engine = STT_ENGINES[engineId]
+  if (!engine) {
+    throw new AwaError('VALIDATION_ERROR', `Unknown STT engine "${engineId}".`, {
+      allowed: Object.keys(STT_ENGINES),
+    })
+  }
+  if (!sttEngines().find((entry) => entry.id === engineId)?.available) {
+    throw new AwaError('STT_UNAVAILABLE', `The engine "${engineId}" is not installed here.`)
+  }
+  if (engine.kind === 'vosk') return runVosk(engine.model, wavPath)
+  if (engine.kind === 'faster-whisper') return runFasterWhisper(engine.model, wavPath, language ?? null)
+  return runWhisperCpp(engine.model, wavPath, engine.language)
+}
+
+const VOSK_SCRIPT = `
+import json, sys, wave
+from vosk import Model, KaldiRecognizer, SetLogLevel
+SetLogLevel(-1)
+model = Model(sys.argv[1])
+wf = wave.open(sys.argv[2], 'rb')
+rec = KaldiRecognizer(model, wf.getframerate())
+rec.SetWords(True)
+parts = []
+while True:
+    data = wf.readframes(4000)
+    if not data:
+        break
+    if rec.AcceptWaveform(data):
+        parts.append(json.loads(rec.Result()))
+parts.append(json.loads(rec.FinalResult()))
+print(json.dumps(parts))
+`
+
+const FASTER_WHISPER_SCRIPT = `
+import json, sys
+from faster_whisper import WhisperModel
+model = WhisperModel(sys.argv[1], device='cpu', compute_type='int8')
+language = sys.argv[3] or None
+segments, info = model.transcribe(sys.argv[2], language=language, beam_size=5, word_timestamps=True)
+out = []
+for segment in segments:
+    out.append({
+        'text': segment.text.strip(),
+        'start': segment.start,
+        'end': segment.end,
+        'words': [{'word': w.word, 'start': w.start, 'end': w.end} for w in (segment.words or [])],
+    })
+print(json.dumps({'language': info.language, 'segments': out}))
+`
+
+const collect = (child) =>
+  new Promise((resolve, reject) => {
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+    })
+    child.once('error', reject)
+    child.once('exit', (code) => {
+      if (code === 0) resolve(stdout)
+      else reject(new Error(stderr.trim().slice(-500) || `exit code ${code}`))
+    })
+  })
+
+async function runVosk(modelPath, wavPath) {
+  const child = spawn(ASR_PYTHON, ['-c', VOSK_SCRIPT, modelPath, wavPath])
+  let stdout
+  try {
+    stdout = await collect(child)
+  } catch (error) {
+    throw new AwaError('STT_FAILED', `Vosk failed: ${error.message}`)
+  }
+  const parts = JSON.parse(stdout.trim().split('\n').pop())
+  return parts
+    .filter((part) => part.text)
+    .map((part) => ({
+      start: part.result?.[0]?.start ?? 0,
+      end: part.result?.at(-1)?.end ?? 0,
+      text: part.text,
+      words: (part.result ?? []).map((word) => ({ start: word.start, end: word.end, text: word.word })),
+    }))
+}
+
+async function runFasterWhisper(modelName, wavPath, language) {
+  const child = spawn(ASR_PYTHON, ['-c', FASTER_WHISPER_SCRIPT, modelName, wavPath, language ?? ''])
+  let stdout
+  try {
+    stdout = await collect(child)
+  } catch (error) {
+    throw new AwaError('STT_FAILED', `Faster Whisper failed: ${error.message}`)
+  }
+  const result = JSON.parse(stdout.trim().split('\n').pop())
+  return {
+    language: result.language,
+    cues: result.segments.map((segment) => ({
+      start: segment.start,
+      end: segment.end,
+      text: segment.text,
+      words: segment.words,
+    })),
+  }
+}
+
+/** "00:01:02,500" or "00:01:02.500" in seconds. */
+export function parseTimestamp(value) {
+  const match = String(value).match(/(\d+):(\d+):(\d+)[.,](\d+)/)
+  if (!match) return 0
+  return (
+    Number(match[1]) * 3600 +
+    Number(match[2]) * 60 +
+    Number(match[3]) +
+    Number(match[4].padEnd(3, '0')) / 1000
+  )
+}
+
+async function runWhisperCpp(modelPath, wavPath, language) {
+  const dir = await mkdtemp(join(tmpdir(), 'whisper-'))
+  const prefix = join(dir, 'out')
+  try {
+    const child = spawn(WHISPER_CLI, [
+      '-m', modelPath,
+      '-f', wavPath,
+      '-l', language ?? 'auto',
+      '-t', '8',
+      '-ml', '42',
+      '-sow',
+      '-oj',
+      '-of', prefix,
+      '-np',
+    ])
+    await collect(child).catch((error) => {
+      throw new AwaError('STT_FAILED', `Whisper failed: ${error.message}`)
+    })
+    const json = JSON.parse(await readFile(`${prefix}.json`, 'utf8'))
+    const cues = (json.transcription ?? []).map((entry) => ({
+      start: parseTimestamp(entry.timestamps?.from),
+      end: parseTimestamp(entry.timestamps?.to),
+      text: String(entry.text ?? '').trim(),
+    }))
+    return { language: language ?? 'auto', cues }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+/** Extract 16 kHz mono audio from any media file. */
+export async function extractWav(inputPath, wavPath) {
+  await runFfmpeg([
+    '-y', '-loglevel', 'error',
+    '-i', inputPath,
+    '-vn',
+    '-ac', '1',
+    '-ar', '16000',
+    '-f', 'wav',
+    wavPath,
+  ])
+  return wavPath
+}
+
+/** Format one time in seconds as an SRT timestamp. */
+export function srtTime(seconds) {
+  const ms = Math.max(0, Math.round(seconds * 1000))
+  const h = Math.floor(ms / 3_600_000)
+  const m = Math.floor((ms % 3_600_000) / 60_000)
+  const s = Math.floor((ms % 60_000) / 1000)
+  const rest = ms % 1000
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(rest).padStart(3, '0')}`
+}
+
+/** Turn cues into SRT text. */
+export function cuesToSrt(cues) {
+  return cues
+    .map((cue, index) => `${index + 1}\n${srtTime(cue.start)} --> ${srtTime(cue.end)}\n${cue.text}\n`)
+    .join('\n')
+}

@@ -942,6 +942,31 @@ $('#useExtractedSrt').addEventListener('click', () => {
   toast('زیرنویس استخراج‌شده انتخاب شد', 'ok')
 })
 
+const loadSttEngines = async () => {
+  if (loadSttEngines.done) return
+  try {
+    const response = await api('GET', '/api/subtitles/stt-engines')
+    const select = $('#sttEngine')
+    select.innerHTML = ''
+    for (const engine of response.engines) {
+      const option = document.createElement('option')
+      option.value = engine.id
+      option.textContent = `${engine.label}${engine.available ? '' : ' (نصب نیست)'}`
+      option.disabled = !engine.available
+      select.append(option)
+    }
+    loadSttEngines.done = true
+  } catch (error) {
+    showError(error)
+  }
+}
+
+$('#ytMethod').addEventListener('change', (event) => {
+  const stt = event.target.value === 'stt'
+  $('#sttEngineField').classList.toggle('hidden', !stt)
+  if (stt) loadSttEngines()
+})
+
 $('#extractSrt').addEventListener('click', async () => {
   const url = $('#ytUrl').value.trim()
   if (!url) {
@@ -952,11 +977,24 @@ $('#extractSrt').addEventListener('click', async () => {
   button.disabled = true
   $('#extractStatus').textContent = 'در حال استخراج…'
   try {
-    const response = await api('POST', '/api/subtitles/extract', {
-      url,
-      method: $('#ytMethod').value,
-      language: $('#ytLanguage').value === 'auto' ? undefined : $('#ytLanguage').value,
-    })
+    const method = $('#ytMethod').value
+    // STT runs on the downloaded audio instead of fetching existing subtitles.
+    const response =
+      method === 'stt'
+        ? await api('POST', '/api/subtitles/transcribe', {
+            url,
+            engine: $('#sttEngine').value || 'vosk-en',
+            style: 'classic',
+          })
+        : await api('POST', '/api/subtitles/extract', {
+            url,
+            method,
+            language: $('#ytLanguage').value === 'auto' ? undefined : $('#ytLanguage').value,
+          })
+    if (method === 'stt') {
+      response.method = `STT · ${response.engine}`
+      response.cueCount = response.cues
+    }
     $('#sourceSrt').value = response.srt
     state.extractedSrt = response.srt
     state.videoTitle = response.title || ''

@@ -48,11 +48,16 @@
                 <option value="auto">خودکار (transcript سپس yt-dlp)</option>
                 <option value="transcript">youtube-transcript-api</option>
                 <option value="yt-dlp">yt-dlp</option>
+                <option value="stt">زیرنویس خودکار (STT)</option>
               </select>
             </label>
             <label class="field small">
               <span>زبان زیرنویس</span>
               <select id="ytLanguage"></select>
+            </label>
+            <label id="sttEngineField" class="field small hidden">
+              <span>مدل STT</span>
+              <select id="sttEngine"></select>
             </label>
           </div>
           <div class="actions">
@@ -564,6 +569,26 @@
             <p id="exportStatus" class="muted small"></p>
           </div>
           <div class="card">
+            <h2>زیرنویس خودکار</h2>
+            <div class="row">
+              <label class="field small">
+                <span>مدل STT</span>
+                <select id="autoEngine"></select>
+              </label>
+              <label class="field small">
+                <span>انیمیشن زیرنویس</span>
+                <select id="autoStyle">
+                  <option value="classic">کلاسیک</option>
+                  <option value="highlight" selected>هایلایت کلمه‌به‌کلمه</option>
+                  <option value="words">یکی‌یکی</option>
+                  <option value="pop">پاپ</option>
+                </select>
+              </label>
+              <button id="autoGenerate" class="btn primary" type="button">تولید زیرنویس</button>
+            </div>
+            <p id="autoStatus" class="muted small"></p>
+          </div>
+          <div class="card">
             <h2>رندر</h2>
             <div class="row">
               <label class="field small">
@@ -741,6 +766,20 @@ jq -Rs '{srt: ., name: "demo"}' demo.srt \
       </section>
     </main>
 
+    <div id="captionReview" class="modal hidden">
+      <div class="modal-sheet">
+        <div class="modal-head">
+          <h2>بازبینی زیرنویس</h2>
+          <button id="captionClose" class="btn ghost" type="button">بستن</button>
+        </div>
+        <p id="captionSummary" class="muted small"></p>
+        <div id="captionList" class="caption-list"></div>
+        <div class="modal-foot">
+          <button id="captionSave" class="btn primary" type="button">تأیید و ذخیره</button>
+          <span id="captionStatus" class="muted small"></span>
+        </div>
+      </div>
+    </div>
     <div id="toast" class="toast hidden" role="status"></div>
     <script src="/assets/app.js"></script>
     <script src="/assets/video.js?v=3"></script>

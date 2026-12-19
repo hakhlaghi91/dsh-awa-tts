@@ -1213,6 +1213,106 @@ function updateRenderEstimate() {
   node.textContent = `حجم تقریبی خروجی: ${formatSize(videoBytes + audioBytes)} · ${(bitrate / 1e6).toFixed(1)} Mbps · ${Math.round(height)}p`
 }
 
+/* ---------- auto subtitles ---------- */
+
+/** Split an SRT into editable rows keeping the timestamp text. */
+function parseSrtRows(srt) {
+  const rows = []
+  for (const block of String(srt).trim().split(/\n\s*\n/)) {
+    const lines = block.split('\n')
+    const stampIndex = lines.findIndex((line) => line.includes('-->'))
+    if (stampIndex < 0) continue
+    const [start, end] = lines[stampIndex].split('-->').map((part) => part.trim())
+    rows.push({ start, end, text: lines.slice(stampIndex + 1).join('\n').trim() })
+  }
+  return rows
+}
+
+async function loadSttEnginesInto(select) {
+  if (!select || select.options.length) return
+  const response = await api('GET', '/api/subtitles/stt-engines')
+  select.innerHTML = ''
+  for (const engine of response.engines) {
+    const option = document.createElement('option')
+    option.value = engine.id
+    option.textContent = `${engine.label}${engine.available ? '' : ' (نصب نیست)'}`
+    option.disabled = !engine.available
+    select.append(option)
+  }
+}
+
+async function autoGenerateSubtitles() {
+  if (!videoState.projectId) return toast('اول یک پروژه بسازید', 'bad')
+  if (!videoState.project.media?.video && !videoState.project.media?.audio) {
+    return toast('اول ویدیو یا صدا را وارد کنید', 'bad')
+  }
+  const button = $v('#autoGenerate')
+  button.disabled = true
+  vSet('#autoStatus', 'در حال تشخیص گفتار…')
+  try {
+    const response = await api('POST', '/api/subtitles/transcribe', {
+      projectId: videoState.projectId,
+      engine: $v('#autoEngine').value,
+      style: $v('#autoStyle').value,
+      save: false,
+    })
+    openCaptionReview(response.srt, response.style)
+    vSet('#autoStatus', `${response.cues} خط · ${response.seconds} ثانیه · ${response.engine}`)
+  } catch (error) {
+    vSet('#autoStatus', '')
+    showError(error)
+  } finally {
+    button.disabled = false
+  }
+}
+
+function openCaptionReview(srt, style) {
+  const cues = parseSrtRows(srt)
+  videoState.reviewCues = cues
+  videoState.reviewStyle = style
+  const list = $v('#captionList')
+  list.innerHTML = ''
+  cues.forEach((cue, index) => {
+    const row = document.createElement('div')
+    row.className = 'caption-row'
+    const time = document.createElement('div')
+    time.className = 'time'
+    time.textContent = `${cue.start.slice(0, 8)} → ${cue.end.slice(0, 8)}`
+    const area = document.createElement('textarea')
+    area.value = cue.text
+    area.dataset.index = String(index)
+    row.append(time, area)
+    list.append(row)
+  })
+  vSet('#captionSummary', `${cues.length} خط · انیمیشن ${style}`)
+  $v('#captionReview').classList.remove('hidden')
+}
+
+async function saveCaptionReview() {
+  const areas = [...$v('#captionList').querySelectorAll('textarea')]
+  if (!areas.length) return
+  const blocks = areas.map((area, index) => {
+    const cue = videoState.reviewCues[Number(area.dataset.index)]
+    return `${index + 1}\n${cue.start} --> ${cue.end}\n${area.value.trim()}\n`
+  })
+  const srt = blocks.join('\n')
+  vSet('#captionStatus', 'در حال ذخیره…')
+  try {
+    await api('POST', `/api/video/projects/${videoState.projectId}/subtitles`, { srt })
+    await api('POST', '/api/subtitles/ass', {
+      projectId: videoState.projectId,
+      style: videoState.reviewStyle ?? 'classic',
+    })
+    $v('#captionReview').classList.add('hidden')
+    vSet('#captionStatus', '')
+    toast('زیرنویس ذخیره شد', 'ok')
+    await selectProject(videoState.projectId)
+  } catch (error) {
+    vSet('#captionStatus', '')
+    showError(error)
+  }
+}
+
 async function compressLatestRender() {
   if (!videoState.projectId) return toast('اول یک پروژه بسازید', 'bad')
   const latest = videoState.project?.renders?.[0]
@@ -1696,6 +1796,9 @@ function bindVideoTab() {
   $v('#renderBitrate').addEventListener('change', updateRenderEstimate)
   $v('#renderFps').addEventListener('change', updateRenderEstimate)
   $v('#compressRender').addEventListener('click', () => compressLatestRender())
+  $v('#autoGenerate').addEventListener('click', () => autoGenerateSubtitles())
+  $v('#captionSave').addEventListener('click', () => saveCaptionReview())
+  $v('#captionClose').addEventListener('click', () => $v('#captionReview').classList.add('hidden'))
   $v('#renderHardware').addEventListener('click', () => renderHardware())
   $v('#renderVideo').addEventListener('click', () => renderVideo())
   $v('#cancelRender').addEventListener('click', () => {
@@ -1955,6 +2058,7 @@ window.loadVideoTab = async function loadVideoTab() {
   await reloadDraft()
   refreshHistory()
   updateRenderEstimate()
+  loadSttEnginesInto($v('#autoEngine')).catch(() => {})
   if (params.get('autorender') === '1') {
     await new Promise((resolve) => setTimeout(resolve, 800))
     renderVideo()

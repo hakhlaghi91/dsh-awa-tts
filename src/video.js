@@ -11,8 +11,9 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, extname, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
@@ -21,6 +22,9 @@ import { promisify } from 'node:util'
 import { AwaError } from './errors.js'
 import { extractSubtitles } from './youtube.js'
 import { HardwareEncoderClient } from './hwEncoder.js'
+import { cuesToSrt, extractWav, STT_ENGINES, sttEngines, transcribeWav } from './asr.js'
+import { buildAss, CAPTION_STYLES } from './ass.js'
+import { parseSrt } from './srt.js'
 
 const exec = promisify(execFile)
 /** capcut-cli entry point, resolved next to this package rather than the cwd. */
@@ -274,6 +278,26 @@ const runCapcut = async (args, { cwd } = {}) => {
     return { ok: true, stdout: text }
   }
 }
+
+const runProcess = (command, args, { env } = {}) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env: env ?? process.env })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+    })
+    child.on('error', reject)
+    child.on('exit', (code) => {
+      if (code === 0) resolve(stdout)
+      else reject(new AwaError('CLI_ERROR', `${command} exited with code ${code}`, {
+        stderr: stderr.trim().slice(-500),
+      }))
+    })
+  })
 
 const runFfmpeg = async (args, { cwd } = {}) => {
   const { stderr } = await exec('ffmpeg', args, { cwd, maxBuffer: 16 * 1024 * 1024 })
@@ -982,6 +1006,123 @@ export function videoRoutes({ videoStore }) {
   }
 
   return [
+    {
+      method: 'GET',
+      path: /^\/api\/subtitles\/stt-engines$/,
+      handler: () => ({ ok: true, engines: sttEngines(), styles: CAPTION_STYLES }),
+    },
+    {
+      method: 'POST',
+      // Speech to text for a project's media or a video URL, with an optional
+      // caption style that is written as ASS next to the SRT.
+      path: /^\/api\/subtitles\/transcribe$/,
+      handler: async ({ body }) => {
+        const engineId = String(body.engine ?? 'vosk-fa')
+        const project = body.projectId ? videoStore.require(String(body.projectId)) : null
+        let mediaPath = project
+          ? videoStore.mediaPath(project, 'video') ?? videoStore.mediaPath(project, 'audio')
+          : null
+        const workDir = await mkdtemp(join(tmpdir(), 'asr-'))
+        try {
+          if (!mediaPath && body.url) {
+            const downloaded = join(workDir, 'source.%(ext)s')
+            const youtube = await storedYoutubeArgs(videoStore)
+            await runProcess(youtube.ytdlpBinary, [
+              ...youtube.ytdlpExtraArgs,
+              '-f', 'bestaudio/best',
+              '--no-playlist',
+              '-o', downloaded,
+              String(body.url),
+            ])
+            const files = await readdir(workDir)
+            const media = files.find((name) => name.startsWith('source.'))
+            if (media) mediaPath = join(workDir, media)
+          }
+          if (!mediaPath) {
+            throw new AwaError('VALIDATION_ERROR', 'A project with media or a URL is required.', {
+              field: 'projectId',
+            })
+          }
+          const wavPath = join(workDir, 'audio.wav')
+          await extractWav(mediaPath, wavPath)
+          const started = Date.now()
+          const result = await transcribeWav({ wavPath, engineId, language: body.language })
+          const cues = Array.isArray(result) ? result : result.cues
+          if (!cues.length) {
+            throw new AwaError('STT_FAILED', 'The engine returned no speech.')
+          }
+          const srt = cuesToSrt(cues)
+          const style = String(body.style ?? 'classic')
+          const ass = buildAss(cues, {
+            style,
+            width: Number(body.width) || 1080,
+            height: Number(body.height) || 1920,
+          })
+          let saved = null
+          if (project && body.save !== false) {
+            const mediaDir = join(videoStore.dir(project.id), 'media')
+            await writeFile(join(mediaDir, 'subtitles.srt'), srt, 'utf8')
+            await writeFile(join(mediaDir, 'subtitles.ass'), ass, 'utf8')
+            project.media.subtitles = {
+              file: 'subtitles.srt',
+              originalName: 'auto-captions.srt',
+              bytes: Buffer.byteLength(srt),
+              uploadedAt: nowIso(),
+              engine: engineId,
+              style,
+            }
+            project.media.captionStyle = style
+            await videoStore.save(project)
+            saved = 'subtitles.srt'
+          }
+          return {
+            ok: true,
+            engine: engineId,
+            language: Array.isArray(result)
+              ? (STT_ENGINES[engineId]?.language ?? null)
+              : (result.language ?? null),
+            cues: cues.length,
+            seconds: Math.round((Date.now() - started) / 100) / 10,
+            srt,
+            ass,
+            style,
+            saved,
+          }
+        } finally {
+          await rm(workDir, { recursive: true, force: true })
+        }
+      },
+    },
+    {
+      method: 'POST',
+      // Re-style existing subtitles: SRT in, ASS out, optionally saved.
+      path: /^\/api\/subtitles\/ass$/,
+      handler: async ({ body }) => {
+        const project = body.projectId ? videoStore.require(String(body.projectId)) : null
+        let srt = typeof body.srt === 'string' ? body.srt : ''
+        if (!srt && project && videoStore.mediaPath(project, 'subtitles')) {
+          srt = await readFile(videoStore.mediaPath(project, 'subtitles'), 'utf8')
+        }
+        if (!srt.trim()) {
+          throw new AwaError('VALIDATION_ERROR', 'The "srt" field or a project subtitle is required.', {
+            field: 'srt',
+          })
+        }
+        const cues = parseSrt(srt)
+        const style = String(body.style ?? project?.media?.captionStyle ?? 'classic')
+        const ass = buildAss(cues, {
+          style,
+          width: Number(body.width) || 1080,
+          height: Number(body.height) || 1920,
+        })
+        if (project) {
+          await writeFile(join(videoStore.dir(project.id), 'media', 'subtitles.ass'), ass, 'utf8')
+          project.media.captionStyle = style
+          await videoStore.save(project)
+        }
+        return { ok: true, style, cues: cues.length, ass, words: 'line timing only' }
+      },
+    },
     {
       method: 'POST',
       path: /^\/api\/video\/hw-encoder\/announce$/,

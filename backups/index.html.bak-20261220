@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>آوا · تبدیل SRT به گفتار</title>
+    <link rel="preload" href="/assets/fonts/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/assets/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">آ</span>
+        <div>
+          <h1>آوا</h1>
+          <p>تبدیل زیرنویس SRT به گفتار با Gemini TTS</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="health" class="pill">در حال بررسی…</span>
+        <a class="btn ghost" href="/api" target="_blank" rel="noopener">API</a>
+        <a class="btn ghost" href="/openapi.json" target="_blank" rel="noopener">OpenAPI</a>
+      </div>
+    </header>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="subtitles">زیرنویس</button>
+      <button data-tab="create" class="active">تولید صوت</button>
+      <button data-tab="video">ویرایش ویدیو</button>
+      <button data-tab="jobs">کارها</button>
+      <button data-tab="keys">کلیدها</button>
+      <button data-tab="settings">تنظیمات</button>
+      <button data-tab="help">راهنما</button>
+    </nav>
+
+    <main>
+      <section id="tab-subtitles" class="panel">
+        <div class="card">
+          <h2>استخراج زیرنویس از یوتیوب</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>لینک ویدیو</span>
+              <input id="ytUrl" type="text" dir="ltr" placeholder="https://youtu.be/VIDEO_ID" />
+            </label>
+            <label class="field small">
+              <span>روش</span>
+              <select id="ytMethod">
+                <option value="auto">خودکار (transcript سپس yt-dlp)</option>
+                <option value="transcript">youtube-transcript-api</option>
+                <option value="yt-dlp">yt-dlp</option>
+              </select>
+            </label>
+            <label class="field small">
+              <span>زبان زیرنویس</span>
+              <select id="ytLanguage"></select>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="extractSrt" class="btn primary">استخراج SRT</button>
+            <button id="downloadSourceSrt" class="btn ghost" disabled>دانلود SRT</button>
+            <span id="extractStatus" class="muted"></span>
+          </div>
+          <textarea id="sourceSrt" rows="8" placeholder="زیرنویس استخراج‌شده اینجا می‌آید…"></textarea>
+        </div>
+
+        <div class="card">
+          <h2>ترجمهٔ زیرنویس به فارسی</h2>
+          <div class="row">
+            <label class="field grow">
+              <span>بارگذاری فایل SRT</span>
+              <input id="translateFile" type="file" accept=".srt,.txt,text/plain" />
+            </label>
+            <div class="field grow">
+              <span>یا استفاده از زیرنویس استخراج‌شده</span>
+              <button id="useExtractedSrt" class="btn" type="button">انتخاب SRT استخراج‌شده</button>
+            </div>
+          </div>
+          <p id="translateSourceStatus" class="muted small">منبع ترجمه: کادر زیرنویس (استخراج یا آپلود)</p>
+          <div class="row">
+            <label class="field grow">
+              <span>روش ترجمه</span>
+              <select id="translateMethod">
+                <option value="gemini">کلیدهای Gemini پروژه</option>
+                <option value="dsh">مدل داخل DSH</option>
+              </select>
+              <button id="loadModels" class="btn small ghost inline-action" type="button">بارگذاری مدل‌ها</button>
+            </label>
+            <label class="field grow">
+              <span>مدل</span>
+              <select id="translateModel"></select>
+            </label>
+            <label class="field small">
+              <span>سبک</span>
+              <select id="translateStyle">
+                <option value="colloquial">فارسی عامیانه</option>
+                <option value="formal">فارسی رسمی</option>
+              </select>
+            </label>
+            <label class="field small">
+              <span>اندازهٔ هر بخش (کاراکتر)</span>
+              <input id="translateBatchChars" type="number" min="500" max="8000" step="100" />
+            </label>
+          </div>
+          <div class="actions">
+            <button id="translateSrt" class="btn primary">ترجمه به فارسی</button>
+            <button id="downloadPersianSrt" class="btn ghost" disabled>دانلود SRT فارسی</button>
+            <button id="sendToTts" class="btn ghost">ارسال به تولید صوت</button>
+            <button id="sendToVideo" class="btn ghost">ارسال به ویرایشگر ویدیو</button>
+            <span id="translateStatus" class="muted"></span>
+          </div>
+          <p class="muted small">
+            متن طولانی به بخش‌های قابل تنظیم تقسیم می‌شود تا از محدودیت کانتکست مدل عبور نکند،
+            اما خروجی نهایی همیشه یک فایل SRT کامل است.
+          </p>
+          <textarea id="persianSrt" rows="8" placeholder="زیرنویس فارسی اینجا می‌آید…"></textarea>
+        </div>
+      </section>
+
+      <section id="tab-create" class="panel active">
+        <div class="card">
+          <h2>از SRT صوت بساز</h2>
+          <label class="field">
+            <span>فایل زیرنویس</span>
+            <input id="srtFile" type="file" accept=".srt,.txt,text/plain" />
+          </label>
+          <label class="field">
+            <span>یا متن SRT را اینجا بچسبان</span>
+            <textarea id="srtText" rows="10" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;سلام دنیا"></textarea>
+          </label>
+          <div class="row">
+            <label class="field grow">
+              <span>نام کار (اختیاری)</span>
+              <input id="jobName" type="text" placeholder="مثلاً: ویدیوی آموزش" />
+            </label>
+            <label class="field small">
+              <span>چانک سفارشی (ثانیه)</span>
+              <input id="chunkSeconds" type="number" min="10" max="480" value="240" disabled />
+            </label>
+            <label class="check">
+              <input id="overrideChunk" type="checkbox" />
+              <span>اعمال روی این کار</span>
+            </label>
+          </div>
+          <div class="row">
+            <label class="field grow">
+              <span>مدل TTS</span>
+              <select id="quickModel"></select>
+              <button id="refreshModels" class="btn small ghost inline-action" type="button">↻ به‌روزرسانی مدل‌ها</button>
+            </label>
+            <label class="field grow">
+              <span>صدا</span>
+              <select id="quickVoice"></select>
+              <button id="previewVoice" class="btn small ghost inline-action" type="button">▶ پخش نمونه</button>
+            </label>
+          </div>
+          <div class="row">
+            <label class="field grow">
+              <span>زبان خوانش</span>
+              <select id="quickLanguage"></select>
+            </label>
+            <label class="field grow">
+              <span>فرمت خروجی</span>
+              <select id="quickFormat">
+                <option value="wav">WAV (بدون افت کیفیت)</option>
+                <option value="mp3">MP3 (حجم کم)</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label class="field grow">
+              <span>لحن و سبک خوانش</span>
+              <select id="quickTone"></select>
+            </label>
+            <label class="field small">
+              <span>شدت احساسات (۱–۵)</span>
+              <input id="quickIntensity" type="number" min="1" max="5" value="3" disabled />
+            </label>
+            <label class="check">
+              <input id="quickAutoEmotion" type="checkbox" />
+              <span>درج احساسات با AI</span>
+            </label>
+          </div>
+          <label class="field">
+            <span>توضیح لحن (اختیاری، جایگزین انتخاب بالا)</span>
+            <textarea id="quickTonePrompt" rows="2" class="rtl" placeholder="مثلاً: با لحن راوی داستان، آرام و با مکث‌های طبیعی بخوان؛ روی کلمات مهم تأکید کن…"></textarea>
+          </label>
+          <div class="actions">
+            <button id="createJob" class="btn primary">ساخت صوت</button>
+            <button id="previewChunks" class="btn ghost">پیش‌نمایش چانک‌ها</button>
+            <button id="previewEmotions" class="btn ghost">پیش‌نمایش احساسات</button>
+            <span id="createStatus" class="muted"></span>
+          </div>
+          <div id="createResult" class="create-result hidden">
+            <audio id="createAudio" controls></audio>
+            <div class="actions">
+              <button id="downloadCreatedAudio" class="btn" type="button">دانلود</button>
+              <button id="sendCreatedAudioToVideo" class="btn ghost" type="button">ارسال به ویرایشگر ویدیو</button>
+            </div>
+          </div>
+          <pre id="chunkPreview" class="code hidden"></pre>
+          <div id="emotionEditor" class="hidden">
+            <div class="row space">
+              <h3>احساسات هر خط (قابل ویرایش دستی)</h3>
+              <button id="clearEmotions" class="btn small ghost" type="button">پاک کردن</button>
+            </div>
+            <div id="emotionRows" class="emotion-editor"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-video" class="panel">
+        <div class="card video-stage">
+          <div class="row space">
+            <select id="videoProjectSelect" class="project-select"></select>
+            <div class="stage-actions">
+              <button id="videoNewProject" class="btn small ghost" type="button" title="پروژه جدید">+</button>
+              <button id="videoDeleteProject" class="btn small danger" type="button" title="حذف پروژه">🗑</button>
+              <span id="videoToolsPill" class="pill">…</span>
+            </div>
+          </div>
+          <video id="videoPreview" controls playsinline preload="metadata"></video>
+          <div class="transport">
+            <button id="playPause" class="btn small" type="button">▶</button>
+            <span class="timecode"><b id="playheadTime">0:00.0</b> / <span id="videoDuration">0:00.0</span></span>
+            <span class="transport-spacer"></span>
+            <button id="undoBtn" class="btn small ghost" type="button" title="واگرد">↶</button>
+            <button id="redoBtn" class="btn small ghost" type="button" title="دوباره">↷</button>
+            <button id="zoomOut" class="btn small ghost" type="button">−</button>
+            <input id="timelineZoom" type="range" min="0" max="100" value="30" aria-label="بزرگ‌نمایی تایم‌لاین" />
+            <button id="zoomIn" class="btn small ghost" type="button">+</button>
+          </div>
+          <p id="previewMeta" class="muted small"></p>
+          <audio id="audioPreview" controls class="hidden"></audio>
+        </div>
+
+        <div class="card timeline-card">
+          <div class="timeline-head">
+            <span class="muted small">تایم‌لاین</span>
+            <span id="timelineMeta" class="muted small"></span>
+          </div>
+          <div id="timelineScroll" class="timeline-scroll">
+            <div id="timelineInner" class="timeline-inner">
+              <div id="timelineRuler" class="timeline-ruler"></div>
+              <div id="timelineList" class="timeline-tracks"></div>
+              <div id="playhead" class="playhead"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="segmentEditor" class="card segment-editor hidden">
+          <div class="row space">
+            <h2>ویرایش قطعه</h2>
+            <span id="segmentEditorKind" class="pill"></span>
+          </div>
+          <p id="segmentEditorInfo" class="muted small"></p>
+          <label class="field">
+            <span>متن</span>
+            <input id="segText" type="text" />
+          </label>
+          <div id="segTextStyle" class="hidden">
+            <div class="row">
+              <label class="field small">
+                <span>اندازهٔ فونت</span>
+                <input id="segFontSize" type="number" min="1" max="300" step="1" placeholder="بدون تغییر" />
+              </label>
+              <label class="field small">
+                <span>چیدمان</span>
+                <select id="segAlign">
+                  <option value="">بدون تغییر</option>
+                  <option value="0">چپ</option>
+                  <option value="1">وسط</option>
+                  <option value="2">راست</option>
+                </select>
+              </label>
+              <label class="field small">
+                <span>X</span>
+                <input id="segX" type="number" step="0.01" placeholder="بدون تغییر" />
+              </label>
+              <label class="field small">
+                <span>Y</span>
+                <input id="segY" type="number" step="0.01" placeholder="بدون تغییر" />
+              </label>
+              <label class="field small">
+                <span>عرض حاشیه</span>
+                <input id="segBorderWidth" type="number" min="0" step="0.5" placeholder="بدون تغییر" />
+              </label>
+            </div>
+            <div class="row">
+              <label class="check">
+                <input id="segColorOn" type="checkbox" />
+                <span>رنگ متن</span>
+              </label>
+              <input id="segColor" type="color" value="#ffffff" class="color-input" />
+              <label class="check">
+                <input id="segBorderColorOn" type="checkbox" />
+                <span>رنگ حاشیه</span>
+              </label>
+              <input id="segBorderColor" type="color" value="#000000" class="color-input" />
+              <label class="field small">
+                <span>سایه</span>
+                <select id="segShadow">
+                  <option value="">بدون تغییر</option>
+                  <option value="on">روشن</option>
+                  <option value="off">خاموش</option>
+                </select>
+              </label>
+              <label class="field grow">
+                <span>انیمیشن ورود متن</span>
+                <select id="segTextIntro"><option value="">بدون تغییر</option></select>
+              </label>
+            </div>
+          </div>
+          <div class="row">
+            <label class="field small">
+              <span>سرعت</span>
+              <input id="segSpeed" type="number" step="0.05" min="0.1" max="10" />
+            </label>
+            <label class="field small">
+              <span>حجم صدا</span>
+              <input id="segVolume" type="number" step="0.05" min="0" max="1" />
+            </label>
+            <label class="field small">
+              <span>شفافیت</span>
+              <input id="segOpacity" type="number" step="0.05" min="0" max="1" />
+            </label>
+            <label class="field small">
+              <span>جابه‌جایی (ثانیه)</span>
+              <input id="segShift" type="number" step="0.1" value="0" />
+            </label>
+          </div>
+          <div class="row">
+            <label class="field small">
+              <span>برش از (ثانیه)</span>
+              <input id="segTrimStart" type="number" step="0.1" min="0" />
+            </label>
+            <label class="field small">
+              <span>مدت برش (ثانیه)</span>
+              <input id="segTrimDuration" type="number" step="0.1" min="0.1" />
+            </label>
+            <label class="field grow">
+              <span>ترنزیشن</span>
+              <select id="segTransition"><option value="">بدون تغییر</option></select>
+            </label>
+            <label class="field grow">
+              <span>ماسک</span>
+              <select id="segMask"><option value="">بدون تغییر</option></select>
+            </label>
+          </div>
+          <div class="row">
+            <label class="field small">
+              <span>فید ورود (ثانیه)</span>
+              <input id="segFadeIn" type="number" step="0.1" min="0" placeholder="0" />
+            </label>
+            <label class="field small">
+              <span>فید خروج (ثانیه)</span>
+              <input id="segFadeOut" type="number" step="0.1" min="0" placeholder="0" />
+            </label>
+            <label class="field small">
+              <span>کی‌فریم: ویژگی</span>
+              <select id="segKeyframeProperty">
+                <option value="">بدون تغییر</option>
+                <option value="position_x">position_x</option>
+                <option value="position_y">position_y</option>
+                <option value="scale">scale</option>
+                <option value="rotation">rotation</option>
+                <option value="alpha">alpha</option>
+                <option value="volume">volume</option>
+              </select>
+            </label>
+            <label class="field small">
+              <span>زمان (ثانیه)</span>
+              <input id="segKeyframeTime" type="number" step="0.1" min="0" />
+            </label>
+            <label class="field small">
+              <span>مقدار</span>
+              <input id="segKeyframeValue" type="number" step="0.01" />
+            </label>
+          </div>
+          <div class="actions">
+            <button id="segApply" class="btn primary" type="button">اعمال تغییرات</button>
+            <button id="segRestyle" class="btn ghost" type="button">اعمال استایل این متن روی همه</button>
+            <button id="segDuplicate" class="btn ghost" type="button">تکرار قطعه</button>
+            <button id="segDelete" class="btn danger" type="button">حذف قطعه</button>
+            <button id="segCancel" class="btn ghost" type="button">انصراف</button>
+          </div>
+          <p id="segmentEditorStatus" class="muted small"></p>
+        </div>
+
+        <nav class="tool-tabs" id="videoToolTabs">
+          <button data-tool="media" class="active" type="button">مدیا</button>
+          <button data-tool="text" type="button">متن</button>
+          <button data-tool="effects" type="button">افکت</button>
+          <button data-tool="audio" type="button">صدا</button>
+          <button data-tool="export" type="button">خروجی</button>
+          <button data-tool="history" type="button">تاریخچه</button>
+        </nav>
+
+        <div class="tool-panel active" data-panel="media">
+          <div class="card">
+            <h2>ورودی ویدیو</h2>
+            <label class="field">
+              <span>آپلود از دستگاه</span>
+              <input id="videoFileInput" type="file" accept="video/*,.mkv" />
+            </label>
+            <div class="row">
+              <label class="field grow">
+                <span>یا لینک یوتیوب</span>
+                <input id="youtubeUrl" type="text" dir="ltr" placeholder="https://youtu.be/VIDEO_ID" />
+              </label>
+              <label class="field grow">
+                <span>کیفیت دانلود</span>
+                <select id="youtubeFormat">
+                  <option value="">در حال دریافت کیفیت‌ها…</option>
+                </select>
+              </label>
+              <button id="importYoutube" class="btn" type="button">دانلود از یوتیوب</button>
+            </div>
+            <p id="youtubeHint" class="muted small"></p>
+            <details id="youtubeCookiesBox" class="cookies-box">
+              <summary>کوکی‌های یوتیوب (برای خطای «Sign in to confirm…»)</summary>
+              <label class="field">
+                <span>محتوای cookies.txt</span>
+                <textarea id="youtubeCookiesText" rows="3" placeholder="# Netscape HTTP Cookie File"></textarea>
+              </label>
+              <div class="row">
+                <label class="field grow">
+                  <span>یا فایل cookies.txt</span>
+                  <input id="youtubeCookiesFile" type="file" accept=".txt,text/plain" />
+                </label>
+                <button id="saveYoutubeCookies" class="btn" type="button">ذخیره کوکی‌ها</button>
+                <button id="clearYoutubeCookies" class="btn ghost" type="button">حذف کوکی‌ها</button>
+              </div>
+              <p id="youtubeCookiesStatus" class="muted small"></p>
+            </details>
+            <div class="progress hidden" id="importProgress"><div></div></div>
+            <p id="importStatus" class="muted small"></p>
+          </div>
+          <div class="card">
+            <h2>رسانهٔ اضافی (آهنگ، عکس، کلیپ)</h2>
+            <label class="field">
+              <span>افزودن فایل</span>
+              <input id="assetFile" type="file" accept="audio/*,image/*,video/*" />
+            </label>
+            <div class="progress hidden" id="assetProgress"><div></div></div>
+            <p id="assetStatus" class="muted small"></p>
+            <div id="assetList" class="asset-list"></div>
+          </div>
+        </div>
+
+        <div class="tool-panel" data-panel="text">
+          <div class="card">
+            <h2>زیرنویس</h2>
+            <label class="field">
+              <span>فایل SRT / VTT</span>
+              <input id="videoSrtFile" type="file" accept=".srt,.vtt,text/plain" />
+            </label>
+            <label class="field">
+              <span>یا متن زیرنویس را اینجا بچسبان</span>
+              <textarea id="videoSrtText" rows="5" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;سلام دنیا"></textarea>
+            </label>
+            <div class="row">
+              <label class="field small">
+                <span>سبک ترجمه</span>
+                <select id="videoSrtStyle">
+                  <option value="colloquial">فارسی عامیانه</option>
+                  <option value="formal">فارسی رسمی</option>
+                </select>
+              </label>
+              <button id="saveSrt" class="btn" type="button">ذخیره زیرنویس</button>
+              <button id="translateSrt" class="btn ghost" type="button">ترجمه به فارسی با آوا</button>
+              <button id="extractYoutubeSrt" class="btn ghost" type="button">استخراج از یوتیوب</button>
+            </div>
+            <p id="srtStatus" class="muted small"></p>
+          </div>
+          <div class="card">
+            <h2>افزودن متن به تایم‌لاین</h2>
+            <div class="row">
+              <label class="field grow">
+                <span>متن</span>
+                <input id="newTextContent" type="text" placeholder="متن جدید…" />
+              </label>
+              <label class="field small">
+                <span>مدت (ثانیه)</span>
+                <input id="newTextDuration" type="number" min="0.5" step="0.5" value="3" />
+              </label>
+              <button id="addTextAtPlayhead" class="btn primary" type="button">افزودن در محل پخش</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="tool-panel" data-panel="effects">
+          <div class="card">
+            <h2>افکت و فیلتر</h2>
+            <div class="row">
+              <label class="field grow">
+                <span>افکت صحنه</span>
+                <select id="effectSlug"></select>
+              </label>
+              <button id="addEffect" class="btn" type="button">افزودن</button>
+            </div>
+            <div class="row">
+              <label class="field grow">
+                <span>فیلتر رنگ</span>
+                <select id="filterSlug"></select>
+              </label>
+              <button id="addFilter" class="btn" type="button">افزودن</button>
+            </div>
+            <div class="row">
+              <label class="field grow">
+                <span>افکت صوتی</span>
+                <select id="sfxSlug"></select>
+              </label>
+              <button id="addSfx" class="btn" type="button">افزودن</button>
+            </div>
+            <p id="effectsStatus" class="muted small"></p>
+          </div>
+        </div>
+
+        <div class="tool-panel" data-panel="audio">
+          <div class="card">
+            <h2>صدا و دوبله</h2>
+            <div class="row">
+              <button id="generateAudio" class="btn primary" type="button">ساخت صدا از زیرنویس با آوا</button>
+              <label class="field grow">
+                <span>یا فایل صوتی آماده</span>
+                <input id="videoAudioFile" type="file" accept="audio/*" />
+              </label>
+            </div>
+            <audio id="generatedAudio" class="hidden" controls></audio>
+            <div class="progress hidden" id="audioProgress"><div></div></div>
+            <p id="audioStatus" class="muted small"></p>
+          </div>
+          <div class="card">
+            <h2>میکس صدا</h2>
+            <div class="row">
+              <label class="field small">
+                <span>حجم صدای اصلی (٪) · ۰ = قطع</span>
+                <input id="originalVolume" type="number" min="0" max="100" step="5" value="0" />
+              </label>
+              <label class="field small">
+                <span>جابه‌جایی دوبله (ثانیه)</span>
+                <input id="audioStart" type="number" step="0.1" value="0" />
+              </label>
+              <button id="normalizeLoudness" class="btn ghost" type="button">نرمال‌سازی بلندی صدا</button>
+            </div>
+            <p id="mixStatus" class="muted small"></p>
+          </div>
+        </div>
+
+        <div class="tool-panel" data-panel="export">
+          <div class="card">
+            <h2>تایم‌لاین CapCut</h2>
+            <div class="row">
+              <button id="buildDraft" class="btn primary" type="button">ساخت / به‌روزرسانی درفت</button>
+              <button id="reloadDraft" class="btn ghost" type="button">بازخوانی</button>
+            </div>
+            <p id="draftStatus" class="muted small"></p>
+            <div class="row">
+              <button id="exportAss" class="btn ghost" type="button">خروجی ASS</button>
+              <button id="exportOtio" class="btn ghost" type="button">خروجی OTIO</button>
+              <button id="zipDraft" class="btn ghost" type="button">زیپ درفت</button>
+              <button id="previewDraft" class="btn ghost" type="button">پیش‌نمایش کم‌کیفیت</button>
+            </div>
+            <p id="exportStatus" class="muted small"></p>
+          </div>
+          <div class="card">
+            <h2>رندر</h2>
+            <div class="row">
+              <label class="field small">
+                <span>کیفیت</span>
+                <select id="renderQuality">
+                  <option value="480">۴۸۰p</option>
+                  <option value="720">۷۲۰p</option>
+                  <option value="1080" selected>۱۰۸۰p</option>
+                  <option value="1440">۱۴۴۰p</option>
+                  <option value="2160">۴K</option>
+                </select>
+              </label>
+              <label class="field small">
+                <span>کدک</span>
+                <select id="renderCodec">
+                  <option value="h264" selected>H.264 · سازگار</option>
+                  <option value="hevc">HEVC · سریع</option>
+                </select>
+              </label>
+              <label class="field small">
+                <span>نرخ فریم</span>
+                <select id="renderFps">
+                  <option value="24">۲۴ fps</option>
+                  <option value="25">۲۵ fps</option>
+                  <option value="30" selected>۳۰ fps</option>
+                  <option value="50">۵۰ fps</option>
+                  <option value="60">۶۰ fps</option>
+                </select>
+              </label>
+              <label class="field small">
+                <span>بیت‌ریت</span>
+                <select id="renderBitrate">
+                  <option value="0" selected>خودکار بر اساس کیفیت</option>
+                  <option value="1500000">۱.۵ Mbps · کم‌حجم</option>
+                  <option value="4000000">۴ Mbps · متوسط</option>
+                  <option value="6000000">۶ Mbps · خوب</option>
+                  <option value="12000000">۱۲ Mbps · بالا</option>
+                  <option value="20000000">۲۰ Mbps · حداکثر</option>
+                </select>
+              </label>
+            </div>
+            <label class="check">
+              <input id="burnSubtitles" type="checkbox" checked />
+              <span>سوزاندن زیرنویس روی ویدیو</span>
+            </label>
+            <label class="field grow">
+              <span>فونت زیرنویس (ttf / otf / woff)</span>
+              <input id="renderFont" type="file" accept=".ttf,.otf,.woff,.woff2,font/*" />
+            </label>
+            <div class="row">
+              <button id="renderVideo" class="btn primary" type="button">رندر و ساخت MP4</button>
+              <button id="cancelRender" class="btn ghost hidden" type="button">توقف</button>
+              <button id="softSubtitles" class="btn ghost" type="button">زیرنویس نرم در MP4</button>
+            </div>
+            <div class="row hw-render-row">
+              <label class="field small">
+                <span>توکن انکودر اندروید</span>
+                <input id="hwToken" type="text" dir="ltr" placeholder="از اپ Awa HW Encoder" />
+              </label>
+              <label class="field small">
+                <span>ورودی رندر سخت‌افزاری</span>
+                <select id="hwInput">
+                  <option value="file" selected>فایل (سریع‌ترین)</option>
+                  <option value="frames">فریم خام</option>
+                </select>
+              </label>
+              <button id="renderHardware" class="btn" type="button">رندر سخت‌افزاری (MediaCodec)</button>
+            </div>
+            <div class="row hw-render-row">
+              <label class="field small">
+                <span>فشرده‌سازی خروجی</span>
+                <select id="compressCodec">
+                  <option value="av1" selected>AV1 · کوچک‌ترین</option>
+                  <option value="vp9">VP9 · سازگارتر</option>
+                </select>
+              </label>
+              <button id="compressRender" class="btn ghost" type="button">فشرده‌سازی آخرین رندر</button>
+            </div>
+            <p id="renderEstimate" class="muted small"></p>
+            <p id="renderFontStatus" class="muted small"></p>
+            <div class="progress hidden" id="renderProgress"><div></div></div>
+            <p id="renderStatus" class="muted small"></p>
+            <video id="renderOutput" class="hidden" controls playsinline></video>
+          </div>
+        </div>
+
+        <div class="tool-panel" data-panel="history">
+          <div class="card">
+            <h2>تاریخچهٔ تغییرات</h2>
+            <div class="row">
+              <button id="historyUndo" class="btn" type="button">واگرد</button>
+              <button id="historyRedo" class="btn" type="button">دوباره</button>
+              <button id="historyRefresh" class="btn ghost" type="button">به‌روزرسانی</button>
+            </div>
+            <div id="historyList" class="history-list"></div>
+            <p id="historyStatus" class="muted small"></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-jobs" class="panel">
+        <div class="split">
+          <div class="card list-card">
+            <div class="row space">
+              <h2>کارها</h2>
+              <button id="refreshJobs" class="btn ghost small">به‌روزرسانی</button>
+            </div>
+            <div id="jobList" class="list"></div>
+          </div>
+          <div id="jobDetail" class="card detail">
+            <p class="muted">یک کار را از فهرست انتخاب کنید.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-keys" class="panel">
+        <div class="card">
+          <h2>کلیدهای Gemini</h2>
+          <div class="row">
+            <input id="keyValue" type="password" placeholder="AIza… یا AQ.…" autocomplete="off" class="grow" />
+            <input id="keyLabel" type="text" placeholder="برچسب (اختیاری)" />
+            <button id="addKey" class="btn primary">افزودن</button>
+          </div>
+          <p class="muted small">
+            کلیدها فقط روی همین دستگاه در <code>data/keys.json</code> با دسترسی ۰۶۰۰ ذخیره می‌شوند و از طریق API فقط
+            ماسک‌شده برمی‌گردند. با چند کلید، سهمیهٔ تمام‌شده به‌طور خودکار به کلید بعدی منتقل می‌شود.
+          </p>
+          <div id="keyList" class="list"></div>
+        </div>
+      </section>
+
+      <section id="tab-settings" class="panel">
+        <div class="card">
+          <div class="row space">
+            <h2>تنظیمات</h2>
+            <div class="actions">
+              <button id="saveSettings" class="btn primary">ذخیره</button>
+              <button id="resetSettings" class="btn ghost">بازگشت به پیش‌فرض</button>
+            </div>
+          </div>
+          <div id="settingsForm" class="settings-grid"></div>
+          <p id="settingsStatus" class="muted"></p>
+        </div>
+      </section>
+
+      <section id="tab-help" class="panel">
+        <div class="card prose">
+          <h2>راهنمای سریع</h2>
+          <ol>
+            <li>در تب <b>کلیدها</b> یک یا چند کلید Gemini اضافه کن (یا در تنظیمات <code>mock</code> را روشن کن تا بدون کلید تست کنی).</li>
+            <li>در تب <b>تولید صوت</b> فایل SRT را بارگذاری (یا متنش را بچسبان) و «ساخت صوت» را بزن.</li>
+            <li>در تب <b>کارها</b> پیشرفت، خطاها و لاگ‌ها را ببین و فایل WAV نهایی را دانلود کن.</li>
+          </ol>
+          <h3>ویرایش ویدیو</h3>
+          <ol>
+            <li>یک پروژه بساز (یا انتخاب کن) و ویدیو را آپلود کن یا لینک یوتیوب بده.</li>
+            <li>زیرنویس را بارگذاری یا با آوا به فارسی ترجمه کن.</li>
+            <li>با «ساخت صدا از زیرنویس» دوبله بساز، یا فایل صوتی آماده را آپلود کن.</li>
+            <li>در «تایم‌لاین» درفت CapCut را بساز؛ هر ترک را می‌توانی تنظیم یا حذف کنی.</li>
+            <li>در «رندر» با WebCodecs در مرورگر کدگذاری و MP4 نهایی ساخته می‌شود.</li>
+          </ol>
+          <h3>برای ایجنت‌ها</h3>
+          <p>همهٔ همین قابلیت‌ها از طریق API JSON هم در دسترس است. نقطهٔ شروع <code>/api</code> و قرارداد کامل <code>/openapi.json</code> است. راهنمای کامل ایجنت‌ها در فایل <code>docs/AGENT_GUIDE.md</code> داخل ریپو قرار دارد.</p>
+          <pre class="code">curl -s http://127.0.0.1:8899/api/health
+jq -Rs '{srt: ., name: "demo"}' demo.srt \
+  | curl -s -X POST http://127.0.0.1:8899/api/jobs \
+      -H 'content-type: application/json' --data-binary @-</pre>
+          <h3>نکته‌های زمانی</h3>
+          <ul>
+            <li>هر چانک پس از تولید، در صورت بلند بودن بدون تغییر تن صدا فشرده می‌شود تا با بازهٔ زیرنویسش جور دربیاید.</li>
+            <li>هم‌ترازی در مرز چانک‌ها دقیق است؛ داخل چانک ممکن است گفتار کمی از هر خط زیرنویس جدا شود.</li>
+            <li>هرچه <code>targetChunkSeconds</code> کمتر باشد، هم‌ترازی دقیق‌تر و مصرف سهمیه بیشتر می‌شود.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+    <script src="/assets/app.js"></script>
+    <script src="/assets/video.js?v=3"></script>
+  </body>
+</html>
