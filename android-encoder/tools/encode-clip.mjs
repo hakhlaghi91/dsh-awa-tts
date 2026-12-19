@@ -32,6 +32,7 @@ const keyframe = Number(option('keyframe', 2))
 const codec = option('codec', 'h264')
 const seconds = Number(option('seconds', 4))
 const encoderName = option('encoder', '')
+const surface = option('surface', 'true') !== 'false'
 const port = Number(option('port', 8930))
 
 if (!token || !source) {
@@ -167,10 +168,11 @@ await sendJson({
   fps,
   bitrate,
   keyframe,
+  surface,
   ...(encoderName ? { encoder: encoderName } : {}),
 })
 const started = await waitFor('started')
-console.log(`encoder started: ${started.encoder} · frame size ${started.frameSize}`)
+console.log(`encoder started: ${started.encoder} · frame size ${started.frameSize} · surface ${started.surface}`)
 
 const ffmpeg = spawn('ffmpeg', [
   '-v', 'error',

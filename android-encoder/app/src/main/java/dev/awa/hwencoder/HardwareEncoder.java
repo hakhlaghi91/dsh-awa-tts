@@ -182,7 +182,11 @@ public final class HardwareEncoder {
             if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
                 if (!endOfStream) return;
                 // never wait forever for an end-of-stream flag
-                if (++emptyPolls > 500) {
+                emptyPolls += 1;
+                if (emptyPolls % 100 === 0) {
+                    listener.onInfo("waiting for end of stream (" + emptyPolls + " polls, " + bytes + " bytes so far)");
+                }
+                if (emptyPolls > 500) {
                     listener.onInfo("encoder did not report end of stream; closing");
                     return;
                 }
@@ -211,6 +215,7 @@ public final class HardwareEncoder {
     public void finish() throws IOException {
         if (surfaceMode) {
             codec.signalEndOfInputStream();
+            listener.onInfo("end of stream signalled after " + frames + " frames");
             drain(true);
             release();
             listener.onInfo("encoded " + frames + " frames, " + bytes + " bytes (surface input)");
@@ -250,6 +255,7 @@ public final class HardwareEncoder {
             if (muxer != null) {
                 if (muxerStarted) muxer.stop();
                 muxer.release();
+                listener.onInfo("muxer closed (" + bytes + " bytes written)");
             }
         } catch (Exception ignored) {
             // the muxer may already be gone

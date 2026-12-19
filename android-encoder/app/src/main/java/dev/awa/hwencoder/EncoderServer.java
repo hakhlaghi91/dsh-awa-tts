@@ -191,6 +191,14 @@ public final class EncoderServer {
                             @Override
                             public void onInfo(String info) {
                                 listener.onStatus(info);
+                                try {
+                                    JSONObject status = new JSONObject();
+                                    status.put("event", "status");
+                                    status.put("message", info);
+                                    writeLine(output, status.toString());
+                                } catch (Exception ignored) {
+                                    // the peer is gone; the UI still shows it
+                                }
                             }
                         });
                         try {
