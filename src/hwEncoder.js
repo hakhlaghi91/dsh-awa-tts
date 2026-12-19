@@ -245,7 +245,6 @@ export class HardwareEncoderClient {
       sent += chunk.length
       onProgress({ phase: 'send', sent, total: size })
     }
-    await this.sendJson({ cmd: 'file-end' })
     const done = this.waitFor('done')
     await done
     await mkdir(dirname(outputPath), { recursive: true })
