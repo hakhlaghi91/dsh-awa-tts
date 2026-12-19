@@ -85,14 +85,20 @@ public final class FileTranscoder {
         encoder.start(codecKind, "", width, height, fps, bitrate, keyframe, output, surfaceEncode);
 
         final SurfaceTexture[] textureHolder = {null};
-        final java.util.concurrent.CountDownLatch frameAvailable = new java.util.concurrent.CountDownLatch(1);
+        // A fresh latch per frame: the listener only counts down the frame
+        // that is actually being waited for.
+        final java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch> pendingFrame =
+                new java.util.concurrent.atomic.AtomicReference<>();
         boolean useSurface = surfaceDecode && surfaceEncode;
         if (useSurface) {
             int texture = encoder.externalTextureId();
             if (texture != 0) {
                 surfaceTexture = new SurfaceTexture(texture);
                 surfaceTexture.setOnFrameAvailableListener(
-                        (st) -> frameAvailable.countDown(),
+                        (st) -> {
+                            java.util.concurrent.CountDownLatch latch = pendingFrame.get();
+                            if (latch != null) latch.countDown();
+                        },
                         new Handler(frameThread.getLooper()));
                 Surface surface = new Surface(surfaceTexture);
                 decoder.stop();
@@ -136,12 +142,17 @@ public final class FileTranscoder {
                 if (useSurface) {
                     // The decoder writes the picture into our texture; the GL
                     // thread only draws it once the frame is really there.
+                    java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                    pendingFrame.set(latch);
+                    decoder.releaseOutputBuffer(outputIndex, true);
                     try {
-                        frameAvailable.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                        if (!latch.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                            listener.onInfo("a decoded frame never arrived");
+                        }
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
                     }
-                    decoder.releaseOutputBuffer(outputIndex, true);
+                    pendingFrame.set(null);
                     if (info.size > 0) {
                         textureHolder[0].updateTexImage();
                         textureHolder[0].getTransformMatrix(textureMatrix);
