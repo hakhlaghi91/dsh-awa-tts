@@ -152,7 +152,8 @@ public final class HardwareEncoder {
         if (surfaceMode) {
             frameSink.draw(yuv420p, presentationTimeUs);
             frames++;
-            drain(false);
+            // Output is drained by the asynchronous callback; calling the
+            // synchronous drain here would throw in async mode.
             if (System.currentTimeMillis() - startedAt >= 1000 && frames % 10 == 0) {
                 double seconds = (System.currentTimeMillis() - startedAt) / 1000.0;
                 listener.onProgress(frames, bytes, frames / Math.max(0.001, seconds));
