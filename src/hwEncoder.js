@@ -238,6 +238,9 @@ export class HardwareEncoderClient {
       keyframe,
       fps,
       surface: true,
+      // On this device buffer decode is faster: drawing every frame through
+      // a SurfaceTexture costs more than the copies it saves.
+      decode: 'buffer',
     })
     let sent = 0
     for await (const chunk of createReadStream(intermediate, { highWaterMark: 8 * 1024 * 1024 })) {
