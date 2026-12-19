@@ -6,6 +6,7 @@ import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
 import android.opengl.EGLExt;
+import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.view.Surface;
 
@@ -48,8 +49,32 @@ public final class EglFrameSink {
             "  gl_FragColor = vec4(r, g, b, 1.0);\n" +
             "}\n";
 
+    private static final String OES_VERTEX_SHADER =
+            "attribute vec4 aPosition;\n" +
+            "attribute vec2 aTexCoord;\n" +
+            "uniform mat4 texMatrix;\n" +
+            "varying vec2 vTexCoord;\n" +
+            "void main() {\n" +
+            "  gl_Position = aPosition;\n" +
+            "  vTexCoord = (texMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;\n" +
+            "}\n";
+
+    private static final String OES_FRAGMENT_SHADER =
+            "#extension GL_OES_EGL_image_external : require\n" +
+            "precision mediump float;\n" +
+            "varying vec2 vTexCoord;\n" +
+            "uniform samplerExternalOES tex;\n" +
+            "void main() {\n" +
+            "  gl_FragColor = texture2D(tex, vTexCoord);\n" +
+            "}\n";
+
     private final int width;
     private final int height;
+    private int oesTexture;
+    private int oesProgram;
+    private int oesPositionLocation;
+    private int oesTexCoordLocation;
+    private int oesTexMatrixLocation;
     private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
     private EGLContext context = EGL14.EGL_NO_CONTEXT;
     private EGLSurface surface = EGL14.EGL_NO_SURFACE;
@@ -99,6 +124,18 @@ public final class EglFrameSink {
         textureY = createTexture("texY", width, height);
         textureU = createTexture("texU", width / 2, height / 2);
         textureV = createTexture("texV", width / 2, height / 2);
+        oesProgram = buildProgram(OES_VERTEX_SHADER, OES_FRAGMENT_SHADER);
+        oesPositionLocation = GLES20.glGetAttribLocation(oesProgram, "aPosition");
+        oesTexCoordLocation = GLES20.glGetAttribLocation(oesProgram, "aTexCoord");
+        oesTexMatrixLocation = GLES20.glGetUniformLocation(oesProgram, "texMatrix");
+        int[] oesTextures = new int[1];
+        GLES20.glGenTextures(1, oesTextures, 0);
+        oesTexture = oesTextures[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexture);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
         texYLocation = GLES20.glGetUniformLocation(program, "texY");
         texULocation = GLES20.glGetUniformLocation(program, "texU");
         texVLocation = GLES20.glGetUniformLocation(program, "texV");
@@ -183,6 +220,32 @@ public final class EglFrameSink {
                 GLES20.GL_TEXTURE_2D, 0, 0, 0, planeWidth, planeHeight,
                 GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, frame);
         frame.limit(limit).position(0);
+    }
+
+    /** The external texture a SurfaceTexture writes the decoded frames into. */
+    public int externalTextureId() {
+        return oesTexture;
+    }
+
+    /** Draw the decoded frame from the external texture (zero CPU copy). */
+    public void drawExternal(float[] textureMatrix, long presentationTimeUs) {
+        GLES20.glViewport(0, 0, width, height);
+        GLES20.glUseProgram(oesProgram);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexture);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(oesProgram, "tex"), 0);
+        GLES20.glUniformMatrix4fv(oesTexMatrixLocation, 1, false, textureMatrix, 0);
+        vertices.position(0);
+        GLES20.glVertexAttribPointer(oesPositionLocation, 2, GLES20.GL_FLOAT, false, 16, vertices);
+        GLES20.glEnableVertexAttribArray(oesPositionLocation);
+        vertices.position(2);
+        GLES20.glVertexAttribPointer(oesTexCoordLocation, 2, GLES20.GL_FLOAT, false, 16, vertices);
+        GLES20.glEnableVertexAttribArray(oesTexCoordLocation);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        EGLExt.eglPresentationTimeANDROID(display, surface, presentationTimeUs * 1000L);
+        if (!EGL14.eglSwapBuffers(display, surface)) {
+            throw new IllegalStateException("eglSwapBuffers failed");
+        }
     }
 
     /** Upload one YUV420 planar frame held in a direct buffer and present it. */

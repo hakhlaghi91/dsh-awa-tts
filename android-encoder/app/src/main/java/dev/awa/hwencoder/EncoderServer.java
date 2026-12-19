@@ -531,7 +531,8 @@ public final class EncoderServer {
                             job.optString("codec", "h264"),
                             job.optInt("bitrate", 8_000_000),
                             job.optInt("keyframe", 2),
-                            job.optBoolean("surface", true));
+                            job.optBoolean("surface", true),
+                            !"buffer".equals(job.optString("decode", "surface")));
                 } catch (Exception error) {
                     encodeError[0] = String.valueOf(error.getMessage());
                 }

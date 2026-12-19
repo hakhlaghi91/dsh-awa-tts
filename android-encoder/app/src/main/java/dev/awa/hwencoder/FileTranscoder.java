@@ -3,7 +3,11 @@ package dev.awa.hwencoder;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.graphics.SurfaceTexture;
 import android.media.Image;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.Surface;
 
 import java.io.File;
 import java.io.IOException;
@@ -32,7 +36,7 @@ public final class FileTranscoder {
 
     /** Decode `input` and encode it into `output`; returns the frame count. */
     public long run(File input, File output, String codecKind, int bitrate, int keyframe,
-                    boolean surfaceEncode) throws IOException {
+                    boolean surfaceEncode, boolean surfaceDecode) throws IOException {
         MediaExtractor extractor = new MediaExtractor();
         extractor.setDataSource(input.getAbsolutePath());
         int trackIndex = -1;
@@ -57,6 +61,14 @@ public final class FileTranscoder {
         listener.onInfo("decoding " + width + "x" + height + " at " + fps + "fps");
 
         MediaCodec decoder = MediaCodec.createDecoderByType(trackFormat.getString(MediaFormat.KEY_MIME));
+        SurfaceTexture surfaceTexture = null;
+        HandlerThread frameThread = null;
+        if (surfaceDecode) {
+            frameThread = new HandlerThread("awa-decoded-frames");
+            frameThread.start();
+        }
+        // The surface is created after the encoder (it owns the external
+        // texture), so the decoder is configured below.
         decoder.configure(trackFormat, null, null, 0);
         decoder.start();
 
@@ -71,6 +83,30 @@ public final class FileTranscoder {
             }
         });
         encoder.start(codecKind, "", width, height, fps, bitrate, keyframe, output, surfaceEncode);
+
+        final SurfaceTexture[] textureHolder = {null};
+        final java.util.concurrent.CountDownLatch frameAvailable = new java.util.concurrent.CountDownLatch(1);
+        boolean useSurface = surfaceDecode && surfaceEncode;
+        if (useSurface) {
+            int texture = encoder.externalTextureId();
+            if (texture != 0) {
+                surfaceTexture = new SurfaceTexture(texture);
+                surfaceTexture.setOnFrameAvailableListener(
+                        (st) -> frameAvailable.countDown(),
+                        new Handler(frameThread.getLooper()));
+                Surface surface = new Surface(surfaceTexture);
+                decoder.stop();
+                decoder.reset();
+                decoder.configure(trackFormat, surface, null, 0);
+                decoder.start();
+                textureHolder[0] = surfaceTexture;
+                listener.onInfo("decoding straight into the GPU texture");
+            } else {
+                useSurface = false;
+            }
+        }
+        float[] textureMatrix = new float[16];
+        android.opengl.Matrix.setIdentityM(textureMatrix, 0);
 
         byte[] frame = new byte[width * height * 3 / 2];
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -96,7 +132,23 @@ public final class FileTranscoder {
             }
             int outputIndex = decoder.dequeueOutputBuffer(info, 1_000);
             if (outputIndex >= 0) {
-                if (info.size > 0) {
+                boolean endOfStream = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                if (useSurface) {
+                    // The decoder writes the picture into our texture; the GL
+                    // thread only draws it once the frame is really there.
+                    frameAvailable.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                    decoder.releaseOutputBuffer(outputIndex, true);
+                    if (info.size > 0) {
+                        textureHolder[0].updateTexImage();
+                        textureHolder[0].getTransformMatrix(textureMatrix);
+                        encoder.encodeExternal(textureMatrix, Math.max(0, info.presentationTimeUs));
+                        frames += 1;
+                        if (frames % 10 == 0) {
+                            double seconds = (System.currentTimeMillis() - startedAt) / 1000.0;
+                            listener.onProgress(frames, frames / Math.max(0.001, seconds));
+                        }
+                    }
+                } else if (info.size > 0) {
                     Image image = decoder.getOutputImage(outputIndex);
                     if (image != null) {
                         copyImage(image, frame, width, height);
@@ -107,14 +159,18 @@ public final class FileTranscoder {
                             listener.onProgress(frames, frames / Math.max(0.001, seconds));
                         }
                     }
+                    decoder.releaseOutputBuffer(outputIndex, false);
+                } else {
+                    decoder.releaseOutputBuffer(outputIndex, false);
                 }
-                decoder.releaseOutputBuffer(outputIndex, false);
-                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true;
+                if (endOfStream) outputDone = true;
             }
         }
         decoder.stop();
         decoder.release();
         extractor.release();
+        if (surfaceTexture != null) surfaceTexture.release();
+        if (frameThread != null) frameThread.quitSafely();
         encoder.finish();
         return frames;
     }

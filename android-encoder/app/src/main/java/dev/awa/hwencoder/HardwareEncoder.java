@@ -47,6 +47,22 @@ public final class HardwareEncoder {
         return surfaceMode;
     }
 
+    /** The external texture a SurfaceTexture can write decoded frames into. */
+    public int externalTextureId() {
+        return frameSink != null ? frameSink.externalTextureId() : 0;
+    }
+
+    /** Encode a decoded frame that already lives in the external texture. */
+    public void encodeExternal(float[] textureMatrix, long presentationTimeUs) {
+        if (!surfaceMode) throw new IllegalStateException("external frames need surface output");
+        frameSink.drawExternal(textureMatrix, presentationTimeUs);
+        frames++;
+        if (System.currentTimeMillis() - startedAt >= 1000 && frames % 10 == 0) {
+            double seconds = (System.currentTimeMillis() - startedAt) / 1000.0;
+            listener.onProgress(frames, bytes, frames / Math.max(0.001, seconds));
+        }
+    }
+
     public HardwareEncoder(Listener listener) {
         this.listener = listener;
     }
