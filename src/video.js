@@ -1027,13 +1027,19 @@ export function videoRoutes({ videoStore }) {
           if (!mediaPath && body.url) {
             const downloaded = join(workDir, 'source.%(ext)s')
             const youtube = await storedYoutubeArgs(videoStore)
-            await runProcess(youtube.ytdlpBinary, [
-              ...youtube.ytdlpExtraArgs,
-              '-f', 'bestaudio/best',
-              '--no-playlist',
-              '-o', downloaded,
-              String(body.url),
-            ])
+            await runProcess(
+              youtube.ytdlpBinary,
+              [
+                ...youtube.ytdlpExtraArgs,
+                '-f', 'bestaudio/best',
+                '--no-playlist',
+                '-o', downloaded,
+                String(body.url),
+              ],
+              // Same guard as the import route: a dead loopback proxy in the
+              // host environment must not break the download.
+              { env: await ytdlpEnv() },
+            )
             const files = await readdir(workDir)
             const media = files.find((name) => name.startsWith('source.'))
             if (media) mediaPath = join(workDir, media)
