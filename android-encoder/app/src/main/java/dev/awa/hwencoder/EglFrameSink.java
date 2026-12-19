@@ -59,6 +59,9 @@ public final class EglFrameSink {
     private int textureV;
     private int positionLocation;
     private int texCoordLocation;
+    private int texYLocation;
+    private int texULocation;
+    private int texVLocation;
     private FloatBuffer vertices;
 
     public EglFrameSink(Surface encoderSurface, int width, int height) {
@@ -93,9 +96,12 @@ public final class EglFrameSink {
         program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER);
         positionLocation = GLES20.glGetAttribLocation(program, "aPosition");
         texCoordLocation = GLES20.glGetAttribLocation(program, "aTexCoord");
-        textureY = createTexture("texY");
-        textureU = createTexture("texU");
-        textureV = createTexture("texV");
+        textureY = createTexture("texY", width, height);
+        textureU = createTexture("texU", width / 2, height / 2);
+        textureV = createTexture("texV", width / 2, height / 2);
+        texYLocation = GLES20.glGetUniformLocation(program, "texY");
+        texULocation = GLES20.glGetUniformLocation(program, "texU");
+        texVLocation = GLES20.glGetUniformLocation(program, "texV");
 
         // A full screen triangle strip; v = 0 is the top row of the frame.
         float[] quad = {
@@ -110,7 +116,7 @@ public final class EglFrameSink {
         vertices.put(quad).position(0);
     }
 
-    private static int createTexture(String uniformName) {
+    private static int createTexture(String uniformName, int width, int height) {
         int[] textures = new int[1];
         GLES20.glGenTextures(1, textures, 0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[0]);
@@ -118,6 +124,10 @@ public final class EglFrameSink {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        // Storage once; every frame after this is a glTexSubImage2D.
+        GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, width, height, 0,
+                GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, null);
         return textures[0];
     }
 
@@ -157,8 +167,8 @@ public final class EglFrameSink {
     private void upload(int texture, byte[] data, int offset, int planeWidth, int planeHeight) {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
-        GLES20.glTexImage2D(
-                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, planeWidth, planeHeight, 0,
+        GLES20.glTexSubImage2D(
+                GLES20.GL_TEXTURE_2D, 0, 0, 0, planeWidth, planeHeight,
                 GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE,
                 ByteBuffer.wrap(data, offset, planeWidth * planeHeight));
     }
@@ -174,13 +184,13 @@ public final class EglFrameSink {
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureY);
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "texY"), 0);
+        GLES20.glUniform1i(texYLocation, 0);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureU);
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "texU"), 1);
+        GLES20.glUniform1i(texULocation, 1);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureV);
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "texV"), 2);
+        GLES20.glUniform1i(texVLocation, 2);
 
         vertices.position(0);
         GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 16, vertices);
@@ -190,7 +200,7 @@ public final class EglFrameSink {
         GLES20.glEnableVertexAttribArray(texCoordLocation);
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-        GLES20.glFinish();
+        // No glFinish: eglSwapBuffers already hands the frame to the encoder.
         EGLExt.eglPresentationTimeANDROID(display, surface, presentationTimeUs * 1000L);
         if (!EGL14.eglSwapBuffers(display, surface)) {
             throw new IllegalStateException("eglSwapBuffers failed");

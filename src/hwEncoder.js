@@ -131,9 +131,14 @@ export class HardwareEncoderClient {
 
   async send(payload) {
     if (this.closed) throw this.error ?? new Error('connection closed')
-    const header = Buffer.alloc(4)
+    const header = Buffer.allocUnsafe(4)
     header.writeUInt32BE(payload.length, 0)
-    if (!this.socket.write(Buffer.concat([header, payload]))) {
+    // Two writes through one cork: the header is not copied into the frame.
+    this.socket.cork()
+    this.socket.write(header)
+    const flushed = this.socket.write(payload)
+    this.socket.uncork()
+    if (!flushed) {
       await new Promise((resolve) => this.socket.once('drain', resolve))
     }
   }
@@ -208,13 +213,16 @@ export class HardwareEncoderClient {
     let carry = Buffer.alloc(0)
     let frames = 0
     for await (const chunk of ffmpeg.stdout) {
-      carry = Buffer.concat([carry, chunk])
-      while (carry.length >= frameSize) {
-        await this.send(carry.subarray(0, frameSize))
-        carry = carry.subarray(frameSize)
+      // One concat per chunk, not per frame.
+      const data = carry.length ? Buffer.concat([carry, chunk]) : chunk
+      let offset = 0
+      while (data.length - offset >= frameSize) {
+        await this.send(data.subarray(offset, offset + frameSize))
+        offset += frameSize
         frames += 1
         if (frames % 10 === 0) onProgress(frames)
       }
+      carry = data.subarray(offset)
     }
     const code = await new Promise((resolve) => ffmpeg.once('exit', resolve))
     if (code !== 0) {

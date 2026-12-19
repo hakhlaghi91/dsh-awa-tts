@@ -44,6 +44,7 @@ public final class EncoderServer {
     private Thread acceptThread;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private HardwareEncoder encoder;
+    private byte[] frameBuffer;
     private volatile boolean cancelled = false;
 
     public EncoderServer(Listener listener, String token, int port, File cacheDir) {
@@ -125,10 +126,20 @@ public final class EncoderServer {
                 event(output, "error", "invalid message length " + length);
                 break;
             }
-            byte[] payload = new byte[length];
-            input.readFully(payload);
-
-            boolean isJson = payload.length > 0 && payload[0] == '{';
+            // One reusable buffer for frame data: allocating a multi-megabyte
+            // array per frame is most of the garbage this loop makes.
+            boolean isJson;
+            byte[] payload;
+            if (frameSize > 0 && length == frameSize) {
+                if (frameBuffer == null || frameBuffer.length != frameSize) frameBuffer = new byte[frameSize];
+                input.readFully(frameBuffer);
+                payload = frameBuffer;
+                isJson = false;
+            } else {
+                payload = new byte[length];
+                input.readFully(payload);
+                isJson = payload.length > 0 && payload[0] == '{';
+            }
             try {
             if (isJson) {
                 JSONObject message = new JSONObject(new String(payload, StandardCharsets.UTF_8));
