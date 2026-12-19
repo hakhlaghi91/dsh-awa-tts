@@ -136,7 +136,11 @@ public final class FileTranscoder {
                 if (useSurface) {
                     // The decoder writes the picture into our texture; the GL
                     // thread only draws it once the frame is really there.
-                    frameAvailable.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                    try {
+                        frameAvailable.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
                     decoder.releaseOutputBuffer(outputIndex, true);
                     if (info.size > 0) {
                         textureHolder[0].updateTexImage();
