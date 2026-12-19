@@ -207,12 +207,9 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
             if (count > 0) {
                 if (sessionStartedAt == 0) sessionStartedAt = System.currentTimeMillis();
                 sessionView.setText(count + " نشست فعال");
-                // Keep the process alive while a render runs.
-                EncoderService.start(this);
             } else {
                 sessionStartedAt = 0;
                 sessionView.setText("نشستی در جریان نیست");
-                EncoderService.stop(this);
             }
         });
     }
@@ -226,6 +223,14 @@ public class MainActivity extends Activity implements EncoderServer.Listener {
                     frames + " فریم · " + bytes / 1024 + " KB · " + fps + " fps · "
                             + elapsed + " ثانیه");
         });
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // Keep the process alive while the app is open, even if it is sent to
+        // the background during a render; it stops when the activity is gone.
+        EncoderService.start(this);
     }
 
     @Override

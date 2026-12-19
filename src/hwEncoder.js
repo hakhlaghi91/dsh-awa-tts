@@ -198,11 +198,21 @@ export class HardwareEncoderClient {
     onProgress = () => {},
   }) {
     const started = await this.start({ codec, encoder, width, height, fps, bitrate, keyframe })
-    const filters = [`scale=${width}:${height}`, `fps=${fps}`]
+    // Cheapest order: scale first (subtitles then run on the smaller frame),
+    // no fps filter at all - the output rate is handled by -fps_mode/-r, and
+    // bilinear scaling is plenty for a downscale before encoding.
+    const filters = [`scale=${width}:${height}:flags=fast_bilinear`]
     if (subtitleFile) filters.push(`subtitles=${subtitleFile.replaceAll(':', '\\\\:')}`)
     const args = ['-v', 'error', '-i', source]
     if (maxSeconds) args.push('-t', String(maxSeconds))
-    args.push('-vf', filters.join(','), '-pix_fmt', 'yuv420p', '-f', 'rawvideo', '-')
+    args.push(
+      '-vf', filters.join(','),
+      '-r', String(fps),
+      '-fps_mode', 'cfr',
+      '-pix_fmt', 'yuv420p',
+      '-f', 'rawvideo',
+      '-',
+    )
 
     const ffmpeg = spawn('ffmpeg', args)
     let ffmpegError = ''
