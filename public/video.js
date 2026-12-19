@@ -1212,6 +1212,42 @@ function updateRenderEstimate() {
   node.textContent = `حجم تقریبی خروجی: ${formatSize(videoBytes + audioBytes)} · ${(bitrate / 1e6).toFixed(1)} Mbps · ${Math.round(height)}p`
 }
 
+async function renderHardware() {
+  if (!videoState.projectId) return toast('اول یک پروژه بسازید', 'bad')
+  if (!videoState.project.media?.video) return toast('اول ویدیو را وارد کنید', 'bad')
+  const button = $v('#renderHardware')
+  button.disabled = true
+  vSet('#renderStatus', 'رندر سخت‌افزاری شروع شد…')
+  try {
+    const response = await api('POST', `/api/video/projects/${videoState.projectId}/render-hardware`, {
+      token: $v('#hwToken').value.trim() || undefined,
+      codec: $v('#renderCodec').value,
+      quality: Number($v('#renderQuality').value),
+      bitrate: Number($v('#renderBitrate').value) || undefined,
+      burnSubtitles: $v('#burnSubtitles').checked,
+    })
+    const task = await pollTask(response.task.id, (current) => {
+      vSet('#renderStatus', (current.log?.slice(-1)[0] ?? 'در حال کار…').slice(0, 170))
+    })
+    if (task.status !== 'done') throw new Error(task.error ?? 'رندر سخت‌افزاری ناموفق بود')
+    const render = task.result ?? {}
+    vSet('#renderStatus', `رندر سخت‌افزاری کامل شد · ${formatSize(render.bytes ?? 0)} · ${render.encoder ?? ''}`)
+    if (render.url) {
+      const output = $v('#renderOutput')
+      output.src = `${render.url}?t=${Date.now()}`
+      output.classList.remove('hidden')
+      output.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+    toast('رندر سخت‌افزاری تمام شد', 'ok')
+    await selectProject(videoState.projectId)
+  } catch (error) {
+    vSet('#renderStatus', '')
+    showError(error)
+  } finally {
+    button.disabled = false
+  }
+}
+
 async function renderVideo() {
   if (videoState.rendering) return
   const project = videoState.project
@@ -1627,6 +1663,7 @@ function bindVideoTab() {
   })
   $v('#renderQuality').addEventListener('change', updateRenderEstimate)
   $v('#renderBitrate').addEventListener('change', updateRenderEstimate)
+  $v('#renderHardware').addEventListener('click', () => renderHardware())
   $v('#renderVideo').addEventListener('click', () => renderVideo())
   $v('#cancelRender').addEventListener('click', () => {
     videoState.renderAbort = true

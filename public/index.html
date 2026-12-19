@@ -606,6 +606,13 @@
               <button id="cancelRender" class="btn ghost hidden" type="button">توقف</button>
               <button id="softSubtitles" class="btn ghost" type="button">زیرنویس نرم در MP4</button>
             </div>
+            <div class="row hw-render-row">
+              <label class="field small">
+                <span>توکن انکودر اندروید</span>
+                <input id="hwToken" type="text" dir="ltr" placeholder="از اپ Awa HW Encoder" />
+              </label>
+              <button id="renderHardware" class="btn" type="button">رندر سخت‌افزاری (MediaCodec)</button>
+            </div>
             <p id="renderEstimate" class="muted small"></p>
             <p id="renderFontStatus" class="muted small"></p>
             <div class="progress hidden" id="renderProgress"><div></div></div>

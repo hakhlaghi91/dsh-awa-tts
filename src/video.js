@@ -20,6 +20,7 @@ import { connect as netConnect } from 'node:net'
 import { promisify } from 'node:util'
 import { AwaError } from './errors.js'
 import { extractSubtitles } from './youtube.js'
+import { HardwareEncoderClient } from './hwEncoder.js'
 
 const exec = promisify(execFile)
 /** capcut-cli entry point, resolved next to this package rather than the cwd. */
@@ -501,6 +502,22 @@ export function videoRoutes({ videoStore }) {
     draftUrl: project.draft ? `/api/video/projects/${project.id}/draft` : null,
   })
 
+  /* ---------- Android hardware encoder ---------- */
+
+  // The APK announces itself when it starts (token + port); the record is
+  // persisted so a server restart does not lose it.
+  const hardwareEncoderPath = join(videoStore.root, 'hw-encoder.json')
+  let hardwareEncoder = null
+  const readHardwareEncoder = async () => {
+    if (hardwareEncoder) return hardwareEncoder
+    try {
+      hardwareEncoder = JSON.parse(await readFile(hardwareEncoderPath, 'utf8'))
+    } catch {
+      hardwareEncoder = null
+    }
+    return hardwareEncoder
+  }
+
   /* ---------- draft history (undo / redo) ---------- */
 
   const historyDir = (project) => join(videoStore.dir(project.id), 'history')
@@ -965,6 +982,35 @@ export function videoRoutes({ videoStore }) {
   }
 
   return [
+    {
+      method: 'POST',
+      path: /^\/api\/video\/hw-encoder\/announce$/,
+      handler: async ({ body }) => {
+        const token = String(body.token ?? '').trim()
+        if (!/^[0-9a-f]{6,64}$/i.test(token)) {
+          throw new AwaError('VALIDATION_ERROR', 'A token is required.', { field: 'token' })
+        }
+        const port = Number(body.port) || 8930
+        hardwareEncoder = { token, port, announcedAt: nowIso() }
+        await mkdir(videoStore.root, { recursive: true })
+        await writeFile(hardwareEncoderPath, `${JSON.stringify(hardwareEncoder, null, 2)}\n`, 'utf8')
+        return { ok: true, encoder: { port, announcedAt: hardwareEncoder.announcedAt } }
+      },
+    },
+    {
+      method: 'GET',
+      path: /^\/api\/video\/hw-encoder$/,
+      handler: async () => {
+        const encoder = await readHardwareEncoder()
+        return {
+          ok: true,
+          available: Boolean(encoder),
+          encoder: encoder
+            ? { port: encoder.port, announcedAt: encoder.announcedAt }
+            : null,
+        }
+      },
+    },
     {
       method: 'GET',
       path: /^\/api\/video\/projects$/,
@@ -1516,6 +1562,97 @@ export function videoRoutes({ videoStore }) {
         project.renders = [render, ...(project.renders ?? [])].slice(0, 20)
         await videoStore.save(project)
         return { ok: true, render, inputBytes: bytes }
+      },
+    },
+    {
+      method: 'POST',
+      // Hardware encode: FFmpeg prepares frames, MediaCodec encodes them, the
+      // editor muxes the audio back in. Runs as a task because it takes time.
+      path: /^\/api\/video\/projects\/([^/]+)\/render-hardware$/,
+      handler: async ({ params, body }) => {
+        const project = videoStore.require(params[0])
+        const videoFile = videoStore.mediaPath(project, 'video')
+        if (!videoFile) throw new AwaError('VALIDATION_ERROR', 'Upload a video first.', { field: 'video' })
+        const announced = await readHardwareEncoder()
+        const token = String(body.token ?? '').trim() || announced?.token || ''
+        if (!token) {
+          throw new AwaError('VALIDATION_ERROR', 'Open the encoder app (or pass its token).', {
+            field: 'token',
+          })
+        }
+        const port = Number(body.port) || announced?.port || 8930
+        const targetHeight = [480, 720, 1080, 1440, 2160].includes(Number(body.quality))
+          ? Number(body.quality)
+          : 720
+        const sourceWidth = Number(project.media.video.width) || 1280
+        const sourceHeight = Number(project.media.video.height) || 720
+        const scale = Math.min(1, targetHeight / sourceHeight)
+        const width = Math.max(16, Math.round((sourceWidth * scale) / 2) * 2)
+        const height = Math.max(16, Math.round((sourceHeight * scale) / 2) * 2)
+        const fps = Math.min(60, Math.max(1, Number(body.fps) || 30))
+        const codec = body.codec === 'hevc' ? 'hevc' : 'h264'
+        const bitrate =
+          Number(body.bitrate) ||
+          Math.round(Math.min(20_000_000, Math.max(800_000, width * height * fps * 0.12)))
+        const burnFile =
+          body.burnSubtitles !== false && project.media?.subtitles
+            ? videoStore.mediaPath(project, 'subtitles')
+            : null
+        const encoderName = String(body.encoder ?? '').trim()
+
+        const task = videoStore.startTask('render-hardware', async (push) => {
+          const client = await new HardwareEncoderClient({ port, token }).connect()
+          try {
+            const hello = await client.hello()
+            push(`connected: ${hello.app} · ${hello.encoders.length} encoders`)
+            const dir = videoStore.dir(project.id)
+            const hwFile = join(dir, `hw-${Date.now()}.mp4`)
+            push(`encoding ${width}x${height} ${codec} at ${bitrate} bps`)
+            const result = await client.encodeFile({
+              source: videoFile,
+              outputPath: hwFile,
+              width,
+              height,
+              fps,
+              bitrate,
+              codec,
+              encoder: encoderName,
+              subtitleFile: burnFile,
+              onProgress: (frames) => push(`encoded ${frames} frames`),
+            })
+            push(`hardware encoder ${result.encoder} produced ${result.bytes} bytes for ${result.frames} frames`)
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+            const finalName = `render-hw-${stamp}.mp4`
+            const finalPath = join(dir, finalName)
+            const audioFile = videoStore.mediaPath(project, 'audio')
+            const muxArgs = ['-y', '-loglevel', 'error', '-i', hwFile]
+            if (audioFile) muxArgs.push('-i', audioFile)
+            muxArgs.push('-map', '0:v:0')
+            if (audioFile) muxArgs.push('-map', '1:a:0', '-c:a', 'aac', '-b:a', '192k')
+            muxArgs.push('-c:v', 'copy', finalPath)
+            await runFfmpeg(muxArgs, { cwd: dir })
+            await rm(hwFile, { force: true })
+            const probe = await ffprobeJson(finalPath).catch(() => null)
+            const render = {
+              file: finalName,
+              bytes: (await stat(finalPath)).size,
+              fps,
+              codec,
+              encoder: result.encoder,
+              hardware: true,
+              duration: Number(probe?.format?.duration ?? 0) || null,
+              createdAt: nowIso(),
+              url: `/api/video/projects/${project.id}/renders/${finalName}`,
+            }
+            project.renders = [render, ...(project.renders ?? [])].slice(0, 20)
+            await videoStore.save(project)
+            push(`muxed with audio: ${render.file}`)
+            return render
+          } finally {
+            client.close()
+          }
+        })
+        return { ok: true, task: { id: task.id, kind: task.kind, status: task.status } }
       },
     },
     {
