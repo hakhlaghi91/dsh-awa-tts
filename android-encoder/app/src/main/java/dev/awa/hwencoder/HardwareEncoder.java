@@ -294,7 +294,13 @@ public final class HardwareEncoder {
             codec.signalEndOfInputStream();
             listener.onInfo("end of stream signalled after " + frames + " frames");
             if (asyncMode) {
-                boolean waited = endOfStream.await(15, TimeUnit.SECONDS);
+                boolean waited;
+                try {
+                    waited = endOfStream.await(15, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    waited = false;
+                }
                 if (!waited) listener.onInfo("no end of stream from the encoder; closing anyway");
                 if (asyncError != null) listener.onInfo("encoder error: " + asyncError);
             } else {
