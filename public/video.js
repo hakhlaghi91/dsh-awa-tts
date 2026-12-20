@@ -1262,6 +1262,16 @@ async function applyCaptionStyle() {
   button.disabled = true
   vSet('#assStyleStatus', 'در حال ساخت ASS…')
   try {
+    const maxSeconds = Number($v('#assMaxSeconds').value) || 0
+    const maxChars = Number($v('#assMaxChars').value) || 0
+    if (maxSeconds || maxChars) {
+      // Re-cut first so the style is applied to the cues the user wants.
+      await api('POST', '/api/subtitles/resegment', {
+        projectId: videoState.projectId,
+        maxSeconds,
+        maxChars,
+      })
+    }
     const response = await api('POST', '/api/subtitles/ass', {
       projectId: videoState.projectId,
       style: $v('#assStyle').value || 'highlight',
