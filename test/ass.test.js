@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { buildAss, CAPTION_STYLES, visualOrder } from '../src/ass.js'
-import { cuesToSrt, srtTime } from '../src/asr.js'
+import { cuesToSrt, resegment, srtTime } from '../src/asr.js'
 
 const CUES = [
   {
@@ -92,6 +92,32 @@ describe('caption styles', () => {
   it('escapes braces so ASS tags cannot be injected from the text', () => {
     const ass = buildAss([{ start: 0, end: 1, text: '{\\fs50}خطر' }])
     assert.match(ass, /\(\\fs50\)خطر/)
+  })
+})
+
+describe('resegment', () => {
+  it('splits a long cue at word boundaries with word timings', () => {
+    const words = ['سلام', 'من', 'علی', 'هستم', 'و', 'این', 'یک', 'جمله'].map((text, index) => ({
+      start: index * 2,
+      end: index * 2 + 2,
+      text,
+    }))
+    const cues = resegment([{ start: 0, end: 16, text: words.map((word) => word.text).join(' '), words }], {
+      maxSeconds: 6,
+      maxChars: 84,
+    })
+    assert.ok(cues.length >= 3)
+    for (const cue of cues) assert.ok(cue.end - cue.start <= 6.5)
+    assert.equal(cues.map((cue) => cue.text).join(' '), words.map((word) => word.text).join(' '))
+    assert.equal(cues[0].start, 0)
+    assert.equal(cues.at(-1).end, 16)
+  })
+
+  it('keeps short cues untouched and can be disabled', () => {
+    const short = [{ start: 0, end: 2, text: 'کوتاه' }]
+    assert.deepEqual(resegment(short), short)
+    const long = [{ start: 0, end: 30, text: 'یک '.repeat(40).trim() }]
+    assert.deepEqual(resegment(long, { maxSeconds: 0, maxChars: 0 }), long)
   })
 })
 

@@ -22,7 +22,7 @@ import { promisify } from 'node:util'
 import { AwaError } from './errors.js'
 import { extractSubtitles } from './youtube.js'
 import { HardwareEncoderClient } from './hwEncoder.js'
-import { cuesToSrt, extractWav, STT_ENGINES, sttEngines, transcribeWav } from './asr.js'
+import { cuesToSrt, extractWav, resegment, STT_ENGINES, sttEngines, transcribeWav } from './asr.js'
 import { buildAss, CAPTION_STYLES } from './ass.js'
 import { parseSrt } from './srt.js'
 
@@ -1053,7 +1053,12 @@ export function videoRoutes({ videoStore }) {
           await extractWav(mediaPath, wavPath)
           const started = Date.now()
           const result = await transcribeWav({ wavPath, engineId, language: body.language })
-          const cues = Array.isArray(result) ? result : result.cues
+          const rawCues = Array.isArray(result) ? result : result.cues
+          // Long cues are split so a subtitle never covers a whole paragraph.
+          const cues = resegment(rawCues, {
+            maxSeconds: body.maxSeconds === undefined ? 6 : Number(body.maxSeconds),
+            maxChars: body.maxChars === undefined ? 84 : Number(body.maxChars),
+          })
           if (!cues.length) {
             throw new AwaError('STT_FAILED', 'The engine returned no speech.')
           }

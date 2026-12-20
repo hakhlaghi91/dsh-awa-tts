@@ -164,6 +164,8 @@ export const tools = [
         language: string('Language hint for multilingual engines.'),
         style: string('Caption style for the ASS output (see subtitles_stt_engines).'),
         save: boolean('Save the SRT and ASS into the project (default true).'),
+        maxSeconds: number('Split cues longer than this many seconds (default 6, 0 disables).'),
+        maxChars: integer('Split cues longer than this many characters (default 84, 0 disables).'),
         width: integer('Script width for the ASS (default 1080).'),
         height: integer('Script height for the ASS (default 1920).'),
       },

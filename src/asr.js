@@ -274,6 +274,66 @@ export async function extractWav(inputPath, wavPath) {
   return wavPath
 }
 
+/**
+ * Split cues that are too long. Speech engines end a cue on silence, so a
+ * speaker who never pauses yields 15 second blocks; this cuts them at word
+ * boundaries (using word timings when present, otherwise by text length).
+ */
+export function resegment(cues, { maxSeconds = 6, maxChars = 84 } = {}) {
+  if (!maxSeconds && !maxChars) return cues
+  const output = []
+  for (const cue of cues) {
+    const duration = Math.max(0, cue.end - cue.start)
+    const tooLong = (maxSeconds > 0 && duration > maxSeconds) || (maxChars > 0 && cue.text.length > maxChars)
+    if (!tooLong) {
+      output.push(cue)
+      continue
+    }
+    // Use the words with their own timings when we have them.
+    const words = cue.words?.length
+      ? cue.words
+      : (() => {
+          const tokens = String(cue.text).trim().split(/\s+/).filter(Boolean)
+          const weights = tokens.map((token) => Math.max(2, [...token].length))
+          const total = weights.reduce((sum, weight) => sum + weight, 0) || 1
+          let cursor = cue.start
+          return tokens.map((token, index) => {
+            const span = (duration * weights[index]) / total
+            const start = cursor
+            cursor += span
+            return { start, end: cursor, text: token }
+          })
+        })()
+    let chunk = []
+    let chunkChars = 0
+    const flush = () => {
+      if (!chunk.length) return
+      output.push({
+        start: chunk[0].start,
+        end: chunk[chunk.length - 1].end,
+        text: chunk.map((word) => word.text).join(' ').trim(),
+        words: chunk.map((word) => ({ start: word.start, end: word.end, text: word.text })),
+      })
+      chunk = []
+      chunkChars = 0
+    }
+    for (const word of words) {
+      const wouldBe = chunkChars + word.text.length + (chunk.length ? 1 : 0)
+      const chunkDuration = chunk.length ? word.end - chunk[0].start : 0
+      if (
+        chunk.length &&
+        ((maxChars > 0 && wouldBe > maxChars) || (maxSeconds > 0 && chunkDuration > maxSeconds))
+      ) {
+        flush()
+      }
+      chunk.push(word)
+      chunkChars += word.text.length + (chunk.length > 1 ? 1 : 0)
+    }
+    flush()
+  }
+  return output
+}
+
 /** Format one time in seconds as an SRT timestamp. */
 export function srtTime(seconds) {
   const ms = Math.max(0, Math.round(seconds * 1000))
