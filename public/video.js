@@ -1275,7 +1275,6 @@ async function applyCaptionStyle() {
     const response = await api('POST', '/api/subtitles/ass', {
       projectId: videoState.projectId,
       style: $v('#assStyle').value || 'highlight',
-      fontScale: Number($v('#assFontScale').value) || undefined,
       fontSize: Number($v('#assFontPx').value) || undefined,
       bidi: $v('#assBidi')?.value || 'visual',
     })
@@ -1303,6 +1302,8 @@ async function autoGenerateSubtitles() {
       projectId: videoState.projectId,
       engine: $v('#autoEngine').value,
       style: $v('#autoStyle').value,
+      fontSize: Number($v('#autoFontPx').value) || undefined,
+      bidi: $v('#autoBidi').value,
       maxSeconds: Number($v('#autoMaxSeconds').value) || 0,
       maxChars: Number($v('#autoMaxChars').value) || 0,
       save: false,

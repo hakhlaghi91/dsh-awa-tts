@@ -53,7 +53,7 @@ export const visualOrder = (text) => {
  * the last spoken words, so the wrapped rows are reversed to put the start of
  * the sentence on the top row.
  */
-export const breakVisualLines = (text, { width, fontSize }) => {
+export const breakVisualLines = (text, { width, fontSize, reverse = true }) => {
   const words = String(text).split(/\s+/).filter(Boolean)
   if (words.length <= 1) return text
   const perChar = Math.max(0.3, fontSize * 0.52)
@@ -70,7 +70,7 @@ export const breakVisualLines = (text, { width, fontSize }) => {
     }
   }
   if (current) rows.push(current)
-  return rows.reverse().join('\\N')
+  return (reverse ? rows.reverse() : rows).join('\\N')
 }
 
 const assTime = (seconds) => {
@@ -235,11 +235,15 @@ export function buildAss(
     if (!text) continue
     const start = assTime(cue.start)
     const end = assTime(cue.end)
-    const rtl = isRtl(cue.text) && bidi === 'visual'
+    const rtl = isRtl(cue.text)
     const line = (body, from = start, to = end) =>
       `Dialogue: 0,${from},${to},Default,,0,0,0,,${body}`
     const rawShown = display(escapeText(cue.text), bidi)
-    const shown = rtl ? breakVisualLines(rawShown, { width, fontSize: size }) : rawShown
+    // Wrap here (WrapStyle 2): in visual order the rows are reversed so the
+    // sentence starts on the top row; in logical order the player keeps them.
+    const shown = rtl
+      ? breakVisualLines(rawShown, { width, fontSize: size, reverse: bidi === 'visual' })
+      : rawShown
 
     switch (named) {
       case 'pop':
