@@ -1198,6 +1198,10 @@ export function videoRoutes({ videoStore }) {
           fontScale: Number(body.fontScale) || undefined,
           fontSize: Number(body.fontSize) || 0,
           bidi: body.bidi === 'logical' ? 'logical' : 'visual',
+          padding: body.padding === undefined ? undefined : Number(body.padding),
+          background: typeof body.background === 'string' ? body.background : undefined,
+          backgroundOpacity:
+            body.backgroundOpacity === undefined ? undefined : Number(body.backgroundOpacity),
         })
         if (project) {
           await writeFile(join(videoStore.dir(project.id), 'media', 'subtitles.ass'), ass, 'utf8')
