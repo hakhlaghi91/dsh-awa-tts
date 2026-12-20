@@ -299,9 +299,35 @@ const runProcess = (command, args, { env } = {}) =>
     })
   })
 
-const runFfmpeg = async (args, { cwd } = {}) => {
-  const { stderr } = await exec('ffmpeg', args, { cwd, maxBuffer: 16 * 1024 * 1024 })
-  return stderr
+const runFfmpeg = async (args, { cwd, onProgress } = {}) => {
+  if (!onProgress) {
+    const { stderr } = await exec('ffmpeg', args, { cwd, maxBuffer: 16 * 1024 * 1024 })
+    return stderr
+  }
+  // Machine readable progress on stdout, the usual noise on stderr.
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', [...args.slice(0, -1), '-progress', 'pipe:1', '-nostats', args.at(-1)], { cwd })
+    let stderr = ''
+    let buffer = ''
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk
+      let index
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).trim()
+        buffer = buffer.slice(index + 1)
+        const match = /^out_time_us=(\d+)$/.exec(line)
+        if (match) onProgress(Number(match[1]) / 1e6)
+      }
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+    })
+    child.on('error', reject)
+    child.on('exit', (code) => {
+      if (code === 0) resolve(stderr)
+      else reject(new AwaError('FFMPEG_FAILED', `FFmpeg exited with code ${code}`, { stderr: stderr.slice(-500) }))
+    })
+  })
 }
 
 const ffprobeJson = async (file) => {
@@ -1106,6 +1132,33 @@ export function videoRoutes({ videoStore }) {
     },
     {
       method: 'POST',
+      // Re-cut existing subtitles: the same splitting the STT route does,
+      // available for any SRT.
+      path: /^\/api\/subtitles\/resegment$/,
+      handler: async ({ body }) => {
+        const project = body.projectId ? videoStore.require(String(body.projectId)) : null
+        let srt = typeof body.srt === 'string' ? body.srt : ''
+        if (!srt.trim() && project && videoStore.mediaPath(project, 'subtitles')) {
+          srt = await readFile(videoStore.mediaPath(project, 'subtitles'), 'utf8')
+        }
+        if (!srt.trim()) {
+          throw new AwaError('VALIDATION_ERROR', 'The "srt" field or a project subtitle is required.', {
+            field: 'srt',
+          })
+        }
+        const cues = resegment(parseSrt(srt), {
+          maxSeconds: body.maxSeconds === undefined ? 6 : Number(body.maxSeconds),
+          maxChars: body.maxChars === undefined ? 84 : Number(body.maxChars),
+        })
+        const output = cuesToSrt(cues)
+        if (project) {
+          await writeFile(join(videoStore.dir(project.id), 'media', 'subtitles.srt'), output, 'utf8')
+        }
+        return { ok: true, cues: cues.length, srt: output }
+      },
+    },
+    {
+      method: 'POST',
       // Re-style existing subtitles: SRT in, ASS out, optionally saved.
       path: /^\/api\/subtitles\/ass$/,
       handler: async ({ body }) => {
@@ -1884,11 +1937,24 @@ export function videoRoutes({ videoStore }) {
           const outFile = `compressed-${codec}-${stamp}.${codec === 'vp9' ? 'webm' : 'mp4'}`
           const outPath = join(dir, outFile)
           push(`compressing ${file} to ${codec} (crf ${crf})`)
+          const sourceRecord = project.renders.find((render) => render.file === file)
+          const totalSeconds = Number(sourceRecord?.duration ?? 0)
+          let lastPercent = -1
           const args =
             codec === 'vp9'
               ? ['-y', '-loglevel', 'error', '-i', join(dir, file), '-c:v', 'libvpx-vp9', '-crf', String(crf), '-b:v', '0', '-row-mt', '1', '-cpu-used', '4', '-c:a', 'libopus', '-b:a', '128k', outPath]
               : ['-y', '-loglevel', 'error', '-i', join(dir, file), '-c:v', 'libsvtav1', '-crf', String(crf), '-preset', '8', '-c:a', 'aac', '-b:a', '128k', outPath]
-          await runFfmpeg(args, { cwd: dir })
+          await runFfmpeg(args, {
+            cwd: dir,
+            onProgress: (seconds) => {
+              if (totalSeconds <= 0) return
+              const percent = Math.min(99, Math.floor((seconds / totalSeconds) * 100))
+              if (percent >= lastPercent + 10) {
+                lastPercent = percent
+                push(`compressing ${percent}%`)
+              }
+            },
+          })
           const sourceBytes = project.renders.find((render) => render.file === file)?.bytes ?? 0
           const bytes = (await stat(outPath)).size
           const probe = await ffprobeJson(outPath).catch(() => null)

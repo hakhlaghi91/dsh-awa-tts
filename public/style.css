@@ -757,3 +757,14 @@ input[type="color"] {
   padding: 8px;
   border-radius: 8px;
 }
+
+/* an indeterminate bar while a background task runs */
+.progress.indeterminate div {
+  width: 30%;
+  animation: progress-slide 1.1s ease-in-out infinite;
+}
+@keyframes progress-slide {
+  0% { margin-inline-start: 0; }
+  50% { margin-inline-start: 70%; }
+  100% { margin-inline-start: 0; }
+}

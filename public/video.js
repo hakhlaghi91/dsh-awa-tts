@@ -1357,6 +1357,7 @@ async function compressLatestRender() {
   if (!latest) return toast('هنوز رندری برای این پروژه نیست', 'bad')
   const button = $v('#compressRender')
   button.disabled = true
+  setTaskProgress(true)
   vSet('#renderStatus', `در حال فشرده‌سازی ${latest.file}…`)
   try {
     const response = await api('POST', `/api/video/projects/${videoState.projectId}/compress`, {
@@ -1364,11 +1365,15 @@ async function compressLatestRender() {
       codec: $v('#compressCodec').value,
     })
     const task = await pollTask(response.task.id, (current) => {
-      vSet('#renderStatus', (current.log?.slice(-1)[0] ?? 'در حال کار…').slice(0, 170))
+      const line = (current.log?.slice(-1)[0] ?? 'در حال کار…').slice(0, 170)
+      vSet('#renderStatus', line)
+      const percent = /compressing (\d+)%/.exec(line)
+      if (percent) vSetProgress('#renderProgress', Number(percent[1]) / 100)
     })
     if (task.status !== 'done') throw new Error(task.error ?? 'فشرده‌سازی ناموفق بود')
     const render = task.result ?? {}
-    vSet('#renderStatus', `فشرده‌سازی کامل شد · ${formatSize(render.bytes ?? 0)}`)
+    vSet('#renderStatus', `فشرده‌سازی کامل شد · ${formatSize(render.bytes ?? 0)} · ${render.codec ?? ''}`)
+    showRenderOutput(render)
     toast('فایل فشرده شد', 'ok')
     await selectProject(videoState.projectId)
   } catch (error) {
@@ -1379,11 +1384,33 @@ async function compressLatestRender() {
   }
 }
 
+/** Show the bar while a background task runs; the task log is the detail. */
+function setTaskProgress(active) {
+  const bar = $v('#renderProgress')
+  bar.classList.toggle('hidden', !active)
+  bar.classList.toggle('indeterminate', active)
+  if (!active) vSetProgress('#renderProgress', 1)
+}
+
+/** Show a finished render in the player with its download link. */
+function showRenderOutput(render) {
+  if (!render?.url) return
+  const output = $v('#renderOutput')
+  output.src = `${render.url}?t=${Date.now()}`
+  output.classList.remove('hidden')
+  const link = $v('#renderDownloadLink')
+  link.href = render.url
+  link.download = render.file ?? ''
+  link.classList.remove('hidden')
+  output.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+
 async function renderHardware() {
   if (!videoState.projectId) return toast('اول یک پروژه بسازید', 'bad')
   if (!videoState.project.media?.video) return toast('اول ویدیو را وارد کنید', 'bad')
   const button = $v('#renderHardware')
   button.disabled = true
+  setTaskProgress(true)
   vSet('#renderStatus', 'رندر سخت‌افزاری شروع شد…')
   try {
     const response = await api('POST', `/api/video/projects/${videoState.projectId}/render-hardware`, {
@@ -1396,23 +1423,22 @@ async function renderHardware() {
       burnSubtitles: $v('#burnSubtitles').checked,
     })
     const task = await pollTask(response.task.id, (current) => {
-      vSet('#renderStatus', (current.log?.slice(-1)[0] ?? 'در حال کار…').slice(0, 170))
+      const line = (current.log?.slice(-1)[0] ?? 'در حال کار…').slice(0, 170)
+      vSet('#renderStatus', line)
+      const percent = /compressing (\d+)%/.exec(line)
+      if (percent) vSetProgress('#renderProgress', Number(percent[1]) / 100)
     })
     if (task.status !== 'done') throw new Error(task.error ?? 'رندر سخت‌افزاری ناموفق بود')
     const render = task.result ?? {}
     vSet('#renderStatus', `رندر سخت‌افزاری کامل شد · ${formatSize(render.bytes ?? 0)} · ${render.encoder ?? ''}`)
-    if (render.url) {
-      const output = $v('#renderOutput')
-      output.src = `${render.url}?t=${Date.now()}`
-      output.classList.remove('hidden')
-      output.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    }
+    showRenderOutput(render)
     toast('رندر سخت‌افزاری تمام شد', 'ok')
     await selectProject(videoState.projectId)
   } catch (error) {
     vSet('#renderStatus', '')
     showError(error)
   } finally {
+    setTaskProgress(false)
     button.disabled = false
   }
 }
@@ -1631,10 +1657,7 @@ async function renderVideo() {
     if (!response.ok || json.ok === false) throw new Error(json?.error?.message ?? 'رندر ناموفق بود')
     const render = json.render
     vSet('#renderStatus', `MP4 آماده شد · ${formatSize(render.bytes)} · ${formatClock(render.duration)}`)
-    const output = $v('#renderOutput')
-    output.src = `${render.url}?t=${Date.now()}`
-    vShow('#renderOutput', true)
-    output.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    showRenderOutput(render)
     toast('رندر کامل شد', 'ok')
     vSetProgress('#renderProgress', 1)
   } catch (error) {

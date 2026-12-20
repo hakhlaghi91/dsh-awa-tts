@@ -173,6 +173,22 @@ export const tools = [
     run: (client, args) => client.request('POST', '/api/subtitles/transcribe', { body: args }),
   },
   {
+    name: 'subtitles_resegment',
+    title: 'Re-cut subtitles',
+    description:
+      'Split long subtitle cues at word boundaries (default: 6 seconds or 84 characters). Works on any SRT, not only on transcribed ones.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: string('Project whose subtitles are re-cut (optional when srt is given).'),
+        srt: string('SRT text to re-cut.'),
+        maxSeconds: number('Longest cue in seconds (0 disables, default 6).'),
+        maxChars: integer('Longest cue in characters (0 disables, default 84).'),
+      },
+    },
+    run: (client, args) => client.request('POST', '/api/subtitles/resegment', { body: args }),
+  },
+  {
     name: 'subtitles_ass',
     title: 'Style subtitles as ASS',
     description:
