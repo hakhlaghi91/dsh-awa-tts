@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { buildAss, CAPTION_STYLES } from '../src/ass.js'
+import { buildAss, CAPTION_STYLES, visualOrder } from '../src/ass.js'
 import { cuesToSrt, srtTime } from '../src/asr.js'
 
 const CUES = [
@@ -16,22 +16,31 @@ const CUES = [
 ]
 
 describe('caption styles', () => {
-  it('every style builds a valid ASS document with one dialogue per cue', () => {
+  it('every style builds a valid ASS document inside the cue time', () => {
     for (const style of Object.keys(CAPTION_STYLES)) {
       const ass = buildAss(CUES, { style, width: 1080, height: 1920 })
-      assert.match(ass, /\[Script Info\]/)
-      assert.match(ass, /\[V4\+ Styles\]/)
-      assert.equal((ass.match(/^Dialogue:/gm) ?? []).length, 1)
-      assert.match(ass, /0:00:01\.00,0:00:03\.00/)
+      assert.match(ass, /\[Script Info\]/, style)
+      assert.match(ass, /\[V4\+ Styles\]/, style)
+      assert.ok((ass.match(/^Dialogue:/gm) ?? []).length >= 1, style)
+      assert.match(ass, /0:00:01\.00/, style)
+      assert.match(ass, /0:00:03\.00/, style)
     }
   })
 
-  it('highlight keeps words visible and tints them once spoken', () => {
+  it('highlight tints the word being spoken', () => {
     const ass = buildAss(CUES, { style: 'highlight' })
-    assert.match(ass, /\{\\k\d+\}سلام/)
-    assert.match(ass, /\{\\k\d+\}دنیا/)
-    // primary (spoken) is yellow, secondary (unspoken) white
-    assert.match(ass, /Style: Default,[^,]+,[^,]+,&H0000FFFF,&H00FFFFFF/)
+    const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
+    assert.equal(lines.length, 2)
+    assert.match(lines[0], /\\1c&H0000FFFF}سلام/)
+    assert.match(lines[0], /\\1c&H00FFFFFF}دنیا/)
+    assert.match(lines[1], /\\1c&H0000FFFF}دنیا/)
+  })
+
+  it('puts RTL lines into visual order', () => {
+    assert.equal(visualOrder('سلام من علی هستم'), 'هستم علی من سلام')
+    assert.equal(visualOrder('سلام دنیا.'), '. دنیا سلام')
+    const ass = buildAss([{ start: 0, end: 2, text: 'سلام من علی هستم' }])
+    assert.match(ass, /هستم علی من سلام/)
   })
 
   it('words hides unspoken words', () => {
@@ -54,15 +63,16 @@ describe('caption styles', () => {
 
   it('rainbow colours each word differently', () => {
     const ass = buildAss(CUES, { style: 'rainbow' })
-    const colours = [...ass.matchAll(/\\1c(&H[0-9A-F]{8}&)/g)].map((match) => match[1])
-    assert.equal(colours.length, 2)
-    assert.notEqual(colours[0], colours[1])
+    const colours = new Set([...ass.matchAll(/\\1c(&H[0-9A-F]{8}&)/g)].map((match) => match[1]))
+    assert.ok(colours.size >= 2)
   })
 
-  it('typewriter reveals character by character', () => {
+  it('typewriter reveals the line word by word', () => {
     const ass = buildAss(CUES, { style: 'typewriter' })
-    const tags = (ass.match(/\\k\d+\}/g) ?? []).length
-    assert.ok(tags >= 'سلام دنیا'.replaceAll(' ', '').length)
+    const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
+    assert.equal(lines.length, 2)
+    assert.doesNotMatch(lines[0], /دنیا/)
+    assert.match(lines[1], /دنیا/)
   })
 
   it('box uses an opaque background instead of an outline', () => {
@@ -71,11 +81,12 @@ describe('caption styles', () => {
   })
 
   it('estimates word timings when the engine gave none', () => {
-    const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'highlight' })
-    const tags = ass.match(/\\k\d+/g) ?? []
-    assert.equal(tags.length, 3)
-    assert.ok(tags.every((tag) => Number(tag.slice(2)) > 0))
-    assert.match(ass, /بدون /)
+    const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'words' })
+    const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
+    assert.equal(lines.length, 3)
+    // the first event shows one word, the last shows all three
+    assert.equal(lines[0].split(',,').pop(), 'بدون')
+    assert.equal(lines[2].split(',,').pop(), 'کلمه زمان بدون')
   })
 
   it('escapes braces so ASS tags cannot be injected from the text', () => {

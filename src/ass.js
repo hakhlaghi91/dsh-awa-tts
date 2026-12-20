@@ -1,10 +1,10 @@
 /**
  * ASS subtitle generation with caption styles.
  *
- * Every animation is built from the standard ASS override tags (documented at
- * https://aegisub.org/docs/latest/ass_tags/): karaoke timing (\\k, \\kf) from
- * the word timings, transforms (\\t) for the motion, and the line tags
- * (\\move, \\fad, \\frz) for the whole-line effects.
+ * libass in this environment does not run the bidi algorithm (a right-to-left
+ * mark changes nothing), so RTL lines are put into visual order here: words are
+ * reversed and word-animated styles are emitted as one event per word with the
+ * text accumulated so far. LTR text keeps the plain karaoke tags.
  *
  * @module ass
  */
@@ -30,6 +30,24 @@ const YELLOW = '&H0000FFFF'
 const TRANSPARENT = '&HFF000000'
 const BOX_BLUE = '&HC8A0601'
 
+/** True when the text contains right-to-left letters. */
+export const isRtl = (text) => /[\u0590-\u08FF]/.test(String(text))
+
+/**
+ * Put an RTL line into visual (left to right) order for a renderer without
+ * bidi: reverse the words and move trailing punctuation to the front, which is
+ * where a Persian reader expects it.
+ */
+export const visualOrder = (text) => {
+  const trimmed = String(text ?? '').trim()
+  if (!trimmed) return ''
+  const trailing = trimmed.match(/[.,!?;:،؛؟…]+$/)
+  const core = trailing ? trimmed.slice(0, -trailing[0].length) : trimmed
+  const words = core.split(/\s+/).filter(Boolean).reverse()
+  if (trailing) words.unshift(trailing[0])
+  return words.join(' ')
+}
+
 const assTime = (seconds) => {
   const ms = Math.max(0, Math.round(seconds * 1000))
   const h = Math.floor(ms / 3_600_000)
@@ -39,8 +57,7 @@ const assTime = (seconds) => {
   return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`
 }
 
-// Braces open override blocks in ASS, so they are the only thing neutralised;
-// a backslash stays as typed (only \N is special and that comes from newlines).
+// Braces open override blocks in ASS, so they are the only thing neutralised.
 const escapeText = (text) =>
   String(text)
     .replaceAll('{', '(')
@@ -48,31 +65,32 @@ const escapeText = (text) =>
     .replaceAll('\n', '\\N')
     .trim()
 
+/** Display form of a piece of text. */
+const display = (text) => (isRtl(text) ? visualOrder(text) : text)
+
 /** BGR colour from a hue, for the rainbow style. */
 const hueColour = (index) => {
   const hue = (index * 55) % 360
-  const c = 1
   const x = 1 - Math.abs(((hue / 60) % 2) - 1)
   const [r, g, b] =
     hue < 60
-      ? [c, x, 0]
+      ? [1, x, 0]
       : hue < 120
-        ? [x, c, 0]
+        ? [x, 1, 0]
         : hue < 180
-          ? [0, c, x]
+          ? [0, 1, x]
           : hue < 240
-            ? [0, x, c]
+            ? [0, x, 1]
             : hue < 300
-              ? [x, 0, c]
-              : [c, 0, x]
+              ? [x, 0, 1]
+              : [1, 0, x]
   const hex = (value) => Math.round(value * 255).toString(16).padStart(2, '0').toUpperCase()
   return `&H00${hex(b)}${hex(g)}${hex(r)}&`
 }
 
 /**
  * When only line timing exists (for example after translating an SRT), the
- * line is split into words and the duration is shared by word length, so a
- * karaoke style still animates reasonably. It is an estimate, not a measure.
+ * line is split into words and the duration is shared by word length.
  */
 export const estimatedWords = (cue) => {
   const tokens = String(cue.text ?? '').trim().split(/\s+/).filter(Boolean)
@@ -92,44 +110,42 @@ export const estimatedWords = (cue) => {
 /** Real word timings when the engine gave them, estimated ones otherwise. */
 const wordsFor = (cue) => (cue.words?.length ? cue.words : estimatedWords(cue))
 
-/**
- * One karaoke block per word. `decorate(word, atMs, index)` returns extra tags
- * placed in the same override block as the karaoke tag of that word.
- */
-const wordBlocks = (cue, { fill = 'k', decorate = () => '' } = {}) => {
+/** Karaoke body for LTR text: one \k tag per word. */
+const karaokeBody = (cue, fill = 'k') => {
   const words = wordsFor(cue)
   if (!words.length) return null
-  const lineStart = cue.start
   let cursor = cue.start * 100
   const parts = []
-  words.forEach((word, index) => {
+  for (const word of words) {
     const start = Math.max(cursor, word.start * 100)
-    const duration = Math.max(1, Math.round(word.end * 100 - start))
     const gap = Math.round(start - cursor)
     if (gap > 0) parts.push(`{\\k${gap}}`)
-    const at = Math.max(0, Math.round((start - lineStart * 100) * 10))
-    parts.push(`{\\${fill}${duration}${decorate(word, at, index)}}${escapeText(word.text)} `)
+    const duration = Math.max(1, Math.round(word.end * 100 - start))
+    parts.push(`{\\${fill}${duration}}${escapeText(word.text)} `)
     cursor = start + duration
-  })
+  }
   return parts.join('')
 }
 
-/** Per-character karaoke, each character sharing its word's duration. */
-const characterBlocks = (cue) => {
+/**
+ * Word animation as one event per word: the words shown so far, each styled by
+ * `decorate(word, index, isCurrent)`. RTL lines are joined in reverse so the
+ * first spoken word sits on the right.
+ */
+const wordEvents = (cue, { decorate = () => '', showAll = false } = {}) => {
   const words = wordsFor(cue)
-  if (!words.length) return null
-  const parts = []
-  let cursor = cue.start * 100
-  for (const word of words) {
-    const start = Math.max(cursor, word.start * 100)
-    const total = Math.max(1, Math.round(word.end * 100 - start))
-    const chars = [...escapeText(word.text)]
-    if (start > cursor) parts.push(`{\\k${Math.round(start - cursor)}}`)
-    const each = Math.max(1, Math.round(total / Math.max(1, chars.length)))
-    for (const char of chars) parts.push(`{\\k${each}}${char}`)
-    cursor = start + total
-  }
-  return parts.join('')
+  if (!words.length) return []
+  const rtl = isRtl(cue.text)
+  const events = []
+  words.forEach((word, index) => {
+    const from = assTime(word.start)
+    const to = assTime(words[index + 1]?.start ?? cue.end)
+    const visible = showAll ? words.map((_, i) => i) : words.slice(0, index + 1).map((_, i) => i)
+    const pieces = visible.map((i) => `${decorate(words[i], i, i === index)}${escapeText(words[i].text)}`)
+    const text = (rtl ? pieces.reverse() : pieces).join(' ')
+    events.push(`Dialogue: 0,${from},${to},Default,,0,0,0,,${text}`)
+  })
+  return events
 }
 
 /**
@@ -149,9 +165,7 @@ export function buildAss(cues, { style = 'classic', width = 1080, height = 1920,
       ? { primary: YELLOW, secondary: WHITE }
       : named === 'words' || named === 'typewriter'
         ? { primary: WHITE, secondary: TRANSPARENT }
-        : named === 'rainbow'
-          ? { primary: WHITE, secondary: WHITE }
-          : { primary: WHITE, secondary: WHITE }
+        : { primary: WHITE, secondary: WHITE }
 
   const borderStyle = named === 'box' ? 3 : 1
   const backColour = named === 'box' ? BOX_BLUE : '&H80000000'
@@ -179,67 +193,86 @@ export function buildAss(cues, { style = 'classic', width = 1080, height = 1920,
     if (!text) continue
     const start = assTime(cue.start)
     const end = assTime(cue.end)
-    const line = (body) => `Dialogue: 0,${start},${end},Default,,0,0,0,,${body}`
+    const rtl = isRtl(cue.text)
+    const line = (body, from = start, to = end) =>
+      `Dialogue: 0,${from},${to},Default,,0,0,0,,${body}`
+    const shown = display(escapeText(cue.text))
 
     switch (named) {
       case 'pop':
-        events.push(line(`{\\fscx60\\fscy60\\alpha&H80&\\t(0,140,\\fscx100\\fscy100\\alpha&H00&)}${text}`))
+        events.push(line(`{\\fscx60\\fscy60\\alpha&H80&\\t(0,140,\\fscx100\\fscy100\\alpha&H00&)}${shown}`))
         break
       case 'fade':
-        events.push(line(`{\\fad(250,150)}${text}`))
+        events.push(line(`{\\fad(250,150)}${shown}`))
         break
       case 'slide':
         events.push(
           line(
-            `{\\an2\\fad(200,0)\\move(${Math.round(width / 2)},${marginBottom + 60},${Math.round(width / 2)},${marginBottom},0,220)}${text}`,
+            `{\\an2\\fad(200,0)\\move(${Math.round(width / 2)},${marginBottom + 60},${Math.round(width / 2)},${marginBottom},0,220)}${shown}`,
           ),
         )
         break
       case 'shake':
         events.push(
           line(
-            `{\\fad(80,0)\\t(0,60,\\frz2)\\t(60,120,\\frz-2)\\t(120,180,\\frz2)\\t(180,240,\\frz-2)\\t(240,320,\\frz0)}${text}`,
+            `{\\fad(80,0)\\t(0,60,\\frz2)\\t(60,120,\\frz-2)\\t(120,180,\\frz2)\\t(180,240,\\frz-2)\\t(240,320,\\frz0)}${shown}`,
           ),
         )
         break
       case 'box':
-        events.push(line(`{\\fad(120,120)}${text}`))
+        events.push(line(`{\\fad(120,120)}${shown}`))
         break
       case 'highlight':
+        events.push(
+          ...(rtl
+            ? wordEvents(cue, {
+                showAll: true,
+                decorate: (_word, _index, current) => (current ? `{\\1c${YELLOW}}` : `{\\1c${WHITE}}`),
+              })
+            : [line(karaokeBody(cue) ?? text)]),
+        )
+        break
       case 'words':
-        events.push(line(wordBlocks(cue) ?? text))
+        events.push(...(rtl ? wordEvents(cue) : [line(karaokeBody(cue) ?? text)]))
         break
       case 'karaoke':
-        events.push(line(wordBlocks(cue, { fill: 'kf' }) ?? text))
+        events.push(
+          ...(rtl
+            ? wordEvents(cue, {
+                showAll: true,
+                decorate: (_word, _index, current) => (current ? `{\\1c${YELLOW}}` : `{\\1c${WHITE}}`),
+              })
+            : [line(karaokeBody(cue, 'kf') ?? text)]),
+        )
         break
       case 'bounce':
         events.push(
-          line(
-            wordBlocks(cue, {
-              decorate: (_word, at) =>
-                `\\t(${at},${at + 120},\\fscx118\\fscy118)\\t(${at + 120},${at + 280},\\fscx100\\fscy100)`,
-            }) ?? text,
-          ),
+          ...wordEvents(cue, {
+            showAll: true,
+            decorate: (_word, _index, current) =>
+              current ? `{\\t(0,120,\\fscx118\\fscy118)\\t(120,280,\\fscx100\\fscy100)}` : '',
+          }),
         )
         break
       case 'zoom':
         events.push(
-          line(
-            wordBlocks(cue, {
-              decorate: (_word, at) =>
-                `\\t(${at},${at + 140},\\fscx145\\fscy145)\\t(${at + 140},${at + 300},\\fscx100\\fscy100)`,
-            }) ?? text,
-          ),
+          ...wordEvents(cue, {
+            showAll: true,
+            decorate: (_word, _index, current) =>
+              current ? `{\\t(0,140,\\fscx145\\fscy145)\\t(140,320,\\fscx100\\fscy100)}` : '',
+          }),
         )
         break
       case 'rainbow':
-        events.push(line(wordBlocks(cue, { decorate: (_word, _at, index) => `\\1c${hueColour(index)}` }) ?? text))
+        events.push(
+          ...wordEvents(cue, { showAll: true, decorate: (_word, index) => `{\\1c${hueColour(index)}}` }),
+        )
         break
       case 'typewriter':
-        events.push(line(characterBlocks(cue) ?? text))
+        events.push(...wordEvents(cue))
         break
       default:
-        events.push(line(text))
+        events.push(line(shown))
     }
   }
   return `${[...header, ...events].join('\n')}\n`
