@@ -201,7 +201,9 @@ const wordEvents = (
     const from = assTime(word.start)
     const to = assTime(words[index + 1]?.start ?? cue.end)
     const visible = showAll ? words.map((_, i) => i) : words.slice(0, index + 1).map((_, i) => i)
-    const pieces = visible.map((i) => `${decorate(words[i], i, i === index)}${escapeText(words[i].text)}`)
+    const pieces = visible.map(
+      (i) => `${decorate(words[i], i, i === index, index)}${escapeText(words[i].text)}`,
+    )
     const joined = (rtl ? pieces.reverse() : pieces).join(' ')
     // Word events must wrap too, or a long line runs past the margins.
     const text = rtl
@@ -338,7 +340,16 @@ export function buildAss(
       case 'words':
         cueEvents.push(
           ...(rtl
-            ? wordEvents(cue, { width, height, fontSize: size, margin, marginBottom })
+            ? wordEvents(cue, {
+                width,
+                height,
+                fontSize: size,
+                margin,
+                marginBottom,
+                showAll: true,
+                decorate: (_word, index, _current, currentIndex) =>
+                  index <= currentIndex ? '' : '{\\alpha&HFF&}',
+              })
             : [line(karaokeBody(cue) ?? text)]),
         )
         break

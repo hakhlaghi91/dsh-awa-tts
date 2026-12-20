@@ -98,11 +98,11 @@ describe('caption styles', () => {
     const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'words' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
     assert.equal(lines.length, 3)
-    // rows accumulate from the right: the first event holds the first word
-    assert.match(lines[0], /}بدون$/)
-    assert.ok(lines[2].endsWith('کلمه زمان بدون'))
-
-    assert.ok(lines[2].includes('زمان'))
+    // every event keeps the whole line; only the spoken words are visible
+    const plain = (line) => line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim()
+    for (const line of lines) assert.equal(plain(line), 'کلمه زمان بدون')
+    assert.equal((lines[0].match(/\\alpha&HFF&/g) ?? []).length, 2)
+    assert.equal((lines[2].match(/\\alpha&HFF&/g) ?? []).length, 0)
   })
 
   it('escapes braces so ASS tags cannot be injected from the text', () => {
