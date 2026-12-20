@@ -306,14 +306,24 @@ export function resegment(cues, { maxSeconds = 6, maxChars = 84 } = {}) {
         })()
     let chunk = []
     let chunkChars = 0
-    const flush = () => {
+    const flush = (force = false) => {
       if (!chunk.length) return
-      output.push({
-        start: chunk[0].start,
-        end: chunk[chunk.length - 1].end,
-        text: chunk.map((word) => word.text).join(' ').trim(),
-        words: chunk.map((word) => ({ start: word.start, end: word.end, text: word.text })),
-      })
+      const previous = output.at(-1)
+      const short = chunk.length === 1 || chunk[chunk.length - 1].end - chunk[0].start < 1.2
+      // A one word leftover would just flash on screen: keep it with the
+      // previous cue when that does not make the cue far too long.
+      if (!force && short && previous && chunk.at(-1).end - previous.start <= maxSeconds * 1.6) {
+        previous.end = chunk[chunk.length - 1].end
+        previous.text = `${previous.text} ${chunk.map((word) => word.text).join(' ')}`.trim()
+        previous.words.push(...chunk.map((word) => ({ start: word.start, end: word.end, text: word.text })))
+      } else {
+        output.push({
+          start: chunk[0].start,
+          end: chunk[chunk.length - 1].end,
+          text: chunk.map((word) => word.text).join(' ').trim(),
+          words: chunk.map((word) => ({ start: word.start, end: word.end, text: word.text })),
+        })
+      }
       chunk = []
       chunkChars = 0
     }
@@ -329,7 +339,7 @@ export function resegment(cues, { maxSeconds = 6, maxChars = 84 } = {}) {
       chunk.push(word)
       chunkChars += word.text.length + (chunk.length > 1 ? 1 : 0)
     }
-    flush()
+    flush(true)
   }
   return output
 }
