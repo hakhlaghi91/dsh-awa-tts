@@ -404,12 +404,17 @@ export const tools = [
         bitrate: integer('Bitrate in bits per second.'),
         fps: integer('Frame rate.'),
         burnSubtitles: boolean('Burn the project subtitles into the video (default true).'),
+        input: {
+          type: 'string',
+          enum: ['file', 'frames'],
+          description: 'file (default here) sends the rendered file once; frames streams every raw frame.',
+        },
       },
       required: ['projectId'],
     },
     run: (client, { projectId, ...body }) =>
       client.request('POST', `/api/video/projects/${encodeURIComponent(projectId)}/render-hardware`, {
-        body,
+        body: { input: 'file', ...body },
       }),
   },
   {
