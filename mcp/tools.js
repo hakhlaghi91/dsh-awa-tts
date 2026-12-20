@@ -202,6 +202,12 @@ export const tools = [
         width: integer('Script width (default 1080).'),
         height: integer('Script height (default 1920).'),
         fontScale: number('Caption size as a fraction of the short side (default 0.055).'),
+        fontSize: integer('Exact caption size in pixels (overrides fontScale).'),
+        bidi: {
+          type: 'string',
+          enum: ['visual', 'logical'],
+          description: 'visual (default) for renderers without bidi, logical for players that apply it.',
+        },
       },
     },
     run: (client, args) => client.request('POST', '/api/subtitles/ass', { body: args }),

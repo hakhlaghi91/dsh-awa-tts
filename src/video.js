@@ -1196,6 +1196,7 @@ export function videoRoutes({ videoStore }) {
           width: Number(body.width) || 1080,
           height: Number(body.height) || 1920,
           fontScale: Number(body.fontScale) || undefined,
+          fontSize: Number(body.fontSize) || 0,
           bidi: body.bidi === 'logical' ? 'logical' : 'visual',
         })
         if (project) {

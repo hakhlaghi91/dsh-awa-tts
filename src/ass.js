@@ -48,6 +48,31 @@ export const visualOrder = (text) => {
   return words.join(' ')
 }
 
+/**
+ * Break an RTL line into display rows. In visual order the string starts with
+ * the last spoken words, so the wrapped rows are reversed to put the start of
+ * the sentence on the top row.
+ */
+export const breakVisualLines = (text, { width, fontSize }) => {
+  const words = String(text).split(/\s+/).filter(Boolean)
+  if (words.length <= 1) return text
+  const perChar = Math.max(0.3, fontSize * 0.52)
+  const limit = Math.max(4, Math.floor((width * 0.92) / perChar))
+  const rows = []
+  let current = ''
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word
+    if (current && candidate.length > limit) {
+      rows.push(current)
+      current = word
+    } else {
+      current = candidate
+    }
+  }
+  if (current) rows.push(current)
+  return rows.reverse().join('\\N')
+}
+
 const assTime = (seconds) => {
   const ms = Math.max(0, Math.round(seconds * 1000))
   const h = Math.floor(ms / 3_600_000)
@@ -166,12 +191,13 @@ export function buildAss(
     height = 1920,
     font = 'Vazirmatn',
     fontScale = 0.055,
+    fontSize = 0,
     bidi = 'visual',
   } = {},
 ) {
   const named = CAPTION_STYLES[style] ? style : 'classic'
   const scale = Math.min(0.2, Math.max(0.02, Number(fontScale) || 0.055))
-  const fontSize = Math.round(Math.min(width, height) * scale)
+  const size = Number(fontSize) > 0 ? Math.round(Number(fontSize)) : Math.round(Math.min(width, height) * scale)
   const marginBottom = Math.round(height * 0.06)
 
   const colours =
@@ -190,12 +216,14 @@ export function buildAss(
     'ScriptType: v4.00+',
     `PlayResX: ${width}`,
     `PlayResY: ${height}`,
-    'WrapStyle: 0',
+    // 2: no automatic wrapping; the lines are broken here so an RTL block
+    // reads from its first line at the top.
+    'WrapStyle: 2',
     'ScaledBorderAndShadow: yes',
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${font},${fontSize},${colours.primary},${colours.secondary},&H00000000,${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},1,2,40,40,${marginBottom},1`,
+    `Style: Default,${font},${size},${colours.primary},${colours.secondary},&H00000000,${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},1,2,40,40,${marginBottom},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -210,7 +238,8 @@ export function buildAss(
     const rtl = isRtl(cue.text) && bidi === 'visual'
     const line = (body, from = start, to = end) =>
       `Dialogue: 0,${from},${to},Default,,0,0,0,,${body}`
-    const shown = display(escapeText(cue.text), bidi)
+    const rawShown = display(escapeText(cue.text), bidi)
+    const shown = rtl ? breakVisualLines(rawShown, { width, fontSize: size }) : rawShown
 
     switch (named) {
       case 'pop':

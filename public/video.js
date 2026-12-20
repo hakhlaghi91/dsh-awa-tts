@@ -1276,6 +1276,7 @@ async function applyCaptionStyle() {
       projectId: videoState.projectId,
       style: $v('#assStyle').value || 'highlight',
       fontScale: Number($v('#assFontScale').value) || undefined,
+      fontSize: Number($v('#assFontPx').value) || undefined,
       bidi: $v('#assBidi')?.value || 'visual',
     })
     vSet('#assStyleStatus', `ASS ساخته شد: ${response.cues} خط · استایل ${response.style}`)
