@@ -77,7 +77,17 @@ describe('caption styles', () => {
 
   it('box uses an opaque background instead of an outline', () => {
     const ass = buildAss(CUES, { style: 'box' })
-    assert.match(ass, /,,1,\d+,\d+,\d+,1$|,3,12,1,2,/)
+    const style = ass.split('\n').find((line) => line.startsWith('Style:'))
+    const fields = style.split(',')
+    assert.equal(fields[15], '3') // BorderStyle: opaque box
+    assert.ok(Number(fields[16]) >= 6) // the box padding
+  })
+
+  it('puts the chosen background colour and opacity in the box', () => {
+    const ass = buildAss(CUES, { background: '#FF0000', backgroundOpacity: 0.5, padding: 24 })
+    const style = ass.split('\n').find((line) => line.startsWith('Style:'))
+    assert.match(style, /&H800000FF/) // 50% alpha, red in BGR
+    assert.match(style, /,2,24,24,/)
   })
 
   it('estimates word timings when the engine gave none', () => {
