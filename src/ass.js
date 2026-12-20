@@ -280,13 +280,15 @@ export function buildAss(
 
   const events = []
   for (const cue of cues) {
+    const cueEvents = []
     const text = escapeText(cue.text)
     if (!text) continue
     const start = assTime(cue.start)
     const end = assTime(cue.end)
     const rtl = isRtl(cue.text)
-    const line = (body, from = start, to = end) =>
-      `Dialogue: 0,${from},${to},Default,,0,0,0,,${body}`
+    const line = (body, from = start, to = end) => {
+      cueEvents.push(`Dialogue: 0,${from},${to},Default,,0,0,0,,${body}`)
+    }
     const rawShown = display(escapeText(cue.text), bidi)
     // Wrap here (WrapStyle 2): in visual order the rows are reversed so the
     // sentence starts on the top row; in logical order the player keeps them.
@@ -319,7 +321,7 @@ export function buildAss(
         events.push(line(`{\\fad(120,120)}${shown}`))
         break
       case 'highlight':
-        events.push(
+        cueEvents.push(
           ...(rtl
             ? wordEvents(cue, {
                 width,
@@ -334,14 +336,14 @@ export function buildAss(
         )
         break
       case 'words':
-        events.push(
+        cueEvents.push(
           ...(rtl
             ? wordEvents(cue, { width, height, fontSize: size, margin, marginBottom })
             : [line(karaokeBody(cue) ?? text)]),
         )
         break
       case 'karaoke':
-        events.push(
+        cueEvents.push(
           ...(rtl
             ? wordEvents(cue, {
                 width,
@@ -356,7 +358,7 @@ export function buildAss(
         )
         break
       case 'bounce':
-        events.push(
+        cueEvents.push(
           ...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom,
             showAll: true,
             decorate: (_word, _index, current) =>
@@ -365,7 +367,7 @@ export function buildAss(
         )
         break
       case 'zoom':
-        events.push(
+        cueEvents.push(
           ...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom,
             showAll: true,
             decorate: (_word, _index, current) =>
@@ -374,15 +376,23 @@ export function buildAss(
         )
         break
       case 'rainbow':
-        events.push(
+        cueEvents.push(
           ...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom, showAll: true, decorate: (_word, index) => `{\\1c${hueColour(index)}}` }),
         )
         break
       case 'typewriter':
-        events.push(...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom }))
+        cueEvents.push(...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom }))
         break
       default:
-        events.push(line(shown))
+        line(shown)
+    }
+    const rows = (text) => (text.match(/\\N/g) ?? []).length + 1
+    const tallest = Math.max(1, ...cueEvents.map((event) => rows(event.split(',,').slice(-1)[0])))
+    for (const event of cueEvents) {
+      const head = event.slice(0, event.lastIndexOf(',,') + 2)
+      const body = event.slice(event.lastIndexOf(',,') + 2)
+      const pad = tallest - rows(body)
+      events.push(head + '\\N'.repeat(pad) + body)
     }
   }
   return `${[...header, ...events].join('\n')}\n`
