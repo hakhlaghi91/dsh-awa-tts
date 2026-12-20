@@ -56,18 +56,23 @@ export const visualOrder = (text) => {
 export const breakVisualLines = (text, { width, fontSize, reverse = true, margin = 40 }) => {
   const words = String(text).split(/\s+/).filter(Boolean)
   if (words.length <= 1) return text
-  const perChar = Math.max(0.3, fontSize * 0.52)
+  const perChar = Math.max(0.3, fontSize * 0.64)
   const usable = Math.max(80, width - 2 * (margin ?? 40) - 24)
   const limit = Math.max(4, Math.floor(usable / perChar))
+  // Override tags take no room on screen, so only the visible text is measured.
+  const visible = (word) => word.replace(/\{[^}]*\}/g, '').length
   const rows = []
   let current = ''
+  let currentLength = 0
   for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word
-    if (current && candidate.length > limit) {
+    const length = visible(word)
+    if (current && currentLength + length + 1 > limit) {
       rows.push(current)
       current = word
+      currentLength = length
     } else {
-      current = candidate
+      current = current ? `${current} ${word}` : word
+      currentLength += length + (current === word ? 0 : 1)
     }
   }
   if (current) rows.push(current)
@@ -171,7 +176,7 @@ const karaokeBody = (cue, fill = 'k') => {
  * `decorate(word, index, isCurrent)`. RTL lines are joined in reverse so the
  * first spoken word sits on the right.
  */
-const wordEvents = (cue, { decorate = () => '', showAll = false } = {}) => {
+const wordEvents = (cue, { decorate = () => '', showAll = false, width = 1080, fontSize = 60, margin = 40 } = {}) => {
   const words = wordsFor(cue)
   if (!words.length) return []
   const rtl = isRtl(cue.text)
@@ -181,7 +186,11 @@ const wordEvents = (cue, { decorate = () => '', showAll = false } = {}) => {
     const to = assTime(words[index + 1]?.start ?? cue.end)
     const visible = showAll ? words.map((_, i) => i) : words.slice(0, index + 1).map((_, i) => i)
     const pieces = visible.map((i) => `${decorate(words[i], i, i === index)}${escapeText(words[i].text)}`)
-    const text = (rtl ? pieces.reverse() : pieces).join(' ')
+    const joined = (rtl ? pieces.reverse() : pieces).join(' ')
+    // Word events must wrap too, or a long line runs past the margins.
+    const text = rtl
+      ? breakVisualLines(joined, { width, fontSize, reverse: true, margin })
+      : joined
     events.push(`Dialogue: 0,${from},${to},Default,,0,0,0,,${text}`)
   })
   return events
@@ -296,7 +305,7 @@ export function buildAss(
       case 'highlight':
         events.push(
           ...(rtl
-            ? wordEvents(cue, {
+            ? wordEvents(cue, { width, fontSize: size, margin,
                 showAll: true,
                 decorate: (_word, _index, current) => (current ? `{\\1c${YELLOW}}` : `{\\1c${WHITE}}`),
               })
@@ -304,12 +313,12 @@ export function buildAss(
         )
         break
       case 'words':
-        events.push(...(rtl ? wordEvents(cue) : [line(karaokeBody(cue) ?? text)]))
+        events.push(...(rtl ? wordEvents(cue, { width, fontSize: size, margin }) : [line(karaokeBody(cue) ?? text)]))
         break
       case 'karaoke':
         events.push(
           ...(rtl
-            ? wordEvents(cue, {
+            ? wordEvents(cue, { width, fontSize: size, margin,
                 showAll: true,
                 decorate: (_word, _index, current) => (current ? `{\\1c${YELLOW}}` : `{\\1c${WHITE}}`),
               })
@@ -318,7 +327,7 @@ export function buildAss(
         break
       case 'bounce':
         events.push(
-          ...wordEvents(cue, {
+          ...wordEvents(cue, { width, fontSize: size, margin,
             showAll: true,
             decorate: (_word, _index, current) =>
               current ? `{\\t(0,120,\\fscx118\\fscy118)\\t(120,280,\\fscx100\\fscy100)}` : '',
@@ -327,7 +336,7 @@ export function buildAss(
         break
       case 'zoom':
         events.push(
-          ...wordEvents(cue, {
+          ...wordEvents(cue, { width, fontSize: size, margin,
             showAll: true,
             decorate: (_word, _index, current) =>
               current ? `{\\t(0,140,\\fscx145\\fscy145)\\t(140,320,\\fscx100\\fscy100)}` : '',
@@ -336,11 +345,11 @@ export function buildAss(
         break
       case 'rainbow':
         events.push(
-          ...wordEvents(cue, { showAll: true, decorate: (_word, index) => `{\\1c${hueColour(index)}}` }),
+          ...wordEvents(cue, { width, fontSize: size, margin, showAll: true, decorate: (_word, index) => `{\\1c${hueColour(index)}}` }),
         )
         break
       case 'typewriter':
-        events.push(...wordEvents(cue))
+        events.push(...wordEvents(cue, { width, fontSize: size, margin }))
         break
       default:
         events.push(line(shown))
