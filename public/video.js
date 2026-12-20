@@ -1277,6 +1277,9 @@ async function applyCaptionStyle() {
       style: $v('#assStyle').value || 'highlight',
       fontSize: Number($v('#assFontPx').value) || undefined,
       bidi: $v('#assBidi')?.value || 'visual',
+      padding: Number($v('#assPadding').value) || 0,
+      background: $v('#assBackground').value,
+      backgroundOpacity: (Number($v('#assBackgroundOpacity').value) || 0) / 100,
     })
     vSet('#assStyleStatus', `ASS ساخته شد: ${response.cues} خط · استایل ${response.style}`)
     toast('استایل زیرنویس اعمال شد', 'ok')
@@ -1304,6 +1307,9 @@ async function autoGenerateSubtitles() {
       style: $v('#autoStyle').value,
       fontSize: Number($v('#autoFontPx').value) || undefined,
       bidi: $v('#autoBidi').value,
+      padding: Number($v('#autoPadding').value) || 0,
+      background: $v('#autoBackground').value,
+      backgroundOpacity: (Number($v('#autoBackgroundOpacity').value) || 0) / 100,
       maxSeconds: Number($v('#autoMaxSeconds').value) || 0,
       maxChars: Number($v('#autoMaxChars').value) || 0,
       save: false,

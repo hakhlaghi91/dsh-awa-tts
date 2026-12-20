@@ -53,11 +53,12 @@ export const visualOrder = (text) => {
  * the last spoken words, so the wrapped rows are reversed to put the start of
  * the sentence on the top row.
  */
-export const breakVisualLines = (text, { width, fontSize, reverse = true }) => {
+export const breakVisualLines = (text, { width, fontSize, reverse = true, margin = 40 }) => {
   const words = String(text).split(/\s+/).filter(Boolean)
   if (words.length <= 1) return text
   const perChar = Math.max(0.3, fontSize * 0.52)
-  const limit = Math.max(4, Math.floor((width * 0.92) / perChar))
+  const usable = Math.max(80, width - 2 * (margin ?? 40) - 24)
+  const limit = Math.max(4, Math.floor(usable / perChar))
   const rows = []
   let current = ''
   for (const word of words) {
@@ -71,6 +72,16 @@ export const breakVisualLines = (text, { width, fontSize, reverse = true }) => {
   }
   if (current) rows.push(current)
   return (reverse ? rows.reverse() : rows).join('\\N')
+}
+
+/** "#000000" plus an opacity (0..1) as an ASS &HAABBGGRR colour. */
+export const toAssColour = (hex, opacity = 1) => {
+  const clean = String(hex ?? '').replace('#', '').padEnd(6, '0').slice(0, 6)
+  const alpha = Math.round((1 - Math.min(1, Math.max(0, Number(opacity)))) * 255)
+    .toString(16)
+    .padStart(2, '0')
+    .toUpperCase()
+  return `&H${alpha}${clean.slice(4, 6)}${clean.slice(2, 4)}${clean.slice(0, 2)}`.toUpperCase()
 }
 
 const assTime = (seconds) => {
@@ -193,6 +204,9 @@ export function buildAss(
     fontScale = 0.055,
     fontSize = 0,
     bidi = 'visual',
+    padding = 40,
+    background = '',
+    backgroundOpacity = 0.6,
   } = {},
 ) {
   const named = CAPTION_STYLES[style] ? style : 'classic'
@@ -207,9 +221,15 @@ export function buildAss(
         ? { primary: WHITE, secondary: TRANSPARENT }
         : { primary: WHITE, secondary: WHITE }
 
-  const borderStyle = named === 'box' ? 3 : 1
-  const backColour = named === 'box' ? BOX_BLUE : '&H80000000'
-  const outline = named === 'box' ? 12 : 3
+  const hasBackground = Boolean(background) || named === 'box'
+  const borderStyle = hasBackground ? 3 : 1
+  const backColour = named === 'box' && !background
+    ? BOX_BLUE
+    : background
+      ? toAssColour(background, backgroundOpacity)
+      : '&H80000000'
+  const outline = hasBackground ? 12 : 3
+  const margin = Math.min(Math.round(width / 3), Math.max(0, Math.round(padding)))
 
   const header = [
     '[Script Info]',
@@ -223,7 +243,7 @@ export function buildAss(
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${font},${size},${colours.primary},${colours.secondary},&H00000000,${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},1,2,40,40,${marginBottom},1`,
+    `Style: Default,${font},${size},${colours.primary},${colours.secondary},&H00000000,${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},1,2,${margin},${margin},${marginBottom},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -242,7 +262,7 @@ export function buildAss(
     // Wrap here (WrapStyle 2): in visual order the rows are reversed so the
     // sentence starts on the top row; in logical order the player keeps them.
     const shown = rtl
-      ? breakVisualLines(rawShown, { width, fontSize: size, reverse: bidi === 'visual' })
+      ? breakVisualLines(rawShown, { width, fontSize: size, reverse: bidi === 'visual', margin })
       : rawShown
 
     switch (named) {

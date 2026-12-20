@@ -768,3 +768,8 @@ input[type="color"] {
   50% { margin-inline-start: 70%; }
   100% { margin-inline-start: 0; }
 }
+
+/* a colour swatch beside its opacity */
+.inline { display: inline-flex; align-items: center; gap: 6px; }
+.inline input[type="color"] { width: 42px; height: 32px; padding: 0; border: none; background: none; }
+.inline input[type="number"] { width: 64px; }
