@@ -65,8 +65,11 @@ const escapeText = (text) =>
     .replaceAll('\n', '\\N')
     .trim()
 
-/** Display form of a piece of text. */
-const display = (text) => (isRtl(text) ? visualOrder(text) : text)
+/**
+ * Display form of a piece of text. `visual` reorders RTL text for renderers
+ * without bidi (libass here); `logical` keeps it for players that do apply it.
+ */
+const display = (text, bidi = 'visual') => (bidi === 'visual' && isRtl(text) ? visualOrder(text) : text)
 
 /** BGR colour from a hue, for the rainbow style. */
 const hueColour = (index) => {
@@ -157,7 +160,14 @@ const wordEvents = (cue, { decorate = () => '', showAll = false } = {}) => {
  */
 export function buildAss(
   cues,
-  { style = 'classic', width = 1080, height = 1920, font = 'Vazirmatn', fontScale = 0.055 } = {},
+  {
+    style = 'classic',
+    width = 1080,
+    height = 1920,
+    font = 'Vazirmatn',
+    fontScale = 0.055,
+    bidi = 'visual',
+  } = {},
 ) {
   const named = CAPTION_STYLES[style] ? style : 'classic'
   const scale = Math.min(0.2, Math.max(0.02, Number(fontScale) || 0.055))
@@ -197,10 +207,10 @@ export function buildAss(
     if (!text) continue
     const start = assTime(cue.start)
     const end = assTime(cue.end)
-    const rtl = isRtl(cue.text)
+    const rtl = isRtl(cue.text) && bidi === 'visual'
     const line = (body, from = start, to = end) =>
       `Dialogue: 0,${from},${to},Default,,0,0,0,,${body}`
-    const shown = display(escapeText(cue.text))
+    const shown = display(escapeText(cue.text), bidi)
 
     switch (named) {
       case 'pop':

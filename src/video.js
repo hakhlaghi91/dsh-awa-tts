@@ -1196,6 +1196,7 @@ export function videoRoutes({ videoStore }) {
           width: Number(body.width) || 1080,
           height: Number(body.height) || 1920,
           fontScale: Number(body.fontScale) || undefined,
+          bidi: body.bidi === 'logical' ? 'logical' : 'visual',
         })
         if (project) {
           await writeFile(join(videoStore.dir(project.id), 'media', 'subtitles.ass'), ass, 'utf8')
