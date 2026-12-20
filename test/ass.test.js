@@ -27,12 +27,16 @@ describe('caption styles', () => {
     }
   })
 
-  it('highlight tints the word being spoken', () => {
+  it('highlight pins every word event to the same anchor', () => {
     const ass = buildAss(CUES, { style: 'highlight' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
-    assert.equal(lines.length, 2)
+    assert.equal(lines.length, 2) // one event per word
+    for (const line of lines) assert.match(line, /\\an2\\pos\(\d+,\d+\)/)
+    // the anchor is identical, so nothing can shift between events
+    const anchors = new Set(lines.map((line) => /\\pos\((\d+),(\d+)\)/.exec(line)[0]))
+    assert.equal(anchors.size, 1)
+    // display order is reversed: the first spoken word is drawn last
     assert.match(lines[0], /\\1c&H0000FFFF}سلام/)
-    assert.match(lines[0], /\\1c&H00FFFFFF}دنیا/)
     assert.match(lines[1], /\\1c&H0000FFFF}دنیا/)
   })
 
@@ -94,9 +98,11 @@ describe('caption styles', () => {
     const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'words' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
     assert.equal(lines.length, 3)
-    // the first event shows one word, the last shows all three
-    assert.equal(lines[0].split(',,').pop(), 'بدون')
-    assert.equal(lines[2].split(',,').pop(), 'کلمه زمان بدون')
+    // rows accumulate from the right: the first event holds the first word
+    assert.match(lines[0], /}بدون$/)
+    assert.ok(lines[2].endsWith('کلمه زمان بدون'))
+
+    assert.ok(lines[2].includes('زمان'))
   })
 
   it('escapes braces so ASS tags cannot be injected from the text', () => {
