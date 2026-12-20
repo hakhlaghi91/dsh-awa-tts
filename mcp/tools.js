@@ -201,6 +201,7 @@ export const tools = [
         style: string('Caption style id.'),
         width: integer('Script width (default 1080).'),
         height: integer('Script height (default 1920).'),
+        fontScale: number('Caption size as a fraction of the short side (default 0.055).'),
       },
     },
     run: (client, args) => client.request('POST', '/api/subtitles/ass', { body: args }),

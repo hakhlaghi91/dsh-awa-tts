@@ -1094,6 +1094,7 @@ export function videoRoutes({ videoStore }) {
             style,
             width: Number(body.width) || 1080,
             height: Number(body.height) || 1920,
+            fontScale: Number(body.fontScale) || undefined,
           })
           let saved = null
           if (project && body.save !== false) {
@@ -1194,6 +1195,7 @@ export function videoRoutes({ videoStore }) {
           style,
           width: Number(body.width) || 1080,
           height: Number(body.height) || 1920,
+          fontScale: Number(body.fontScale) || undefined,
         })
         if (project) {
           await writeFile(join(videoStore.dir(project.id), 'media', 'subtitles.ass'), ass, 'utf8')

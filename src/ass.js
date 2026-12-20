@@ -152,12 +152,16 @@ const wordEvents = (cue, { decorate = () => '', showAll = false } = {}) => {
  * Build a complete ASS document.
  *
  * @param {Array<{start: number, end: number, text: string, words?: Array}>} cues
- * @param {{style?: string, width?: number, height?: number, font?: string}} options
+ * @param {{style?: string, width?: number, height?: number, font?: string, fontScale?: number}} options
  * @returns {string}
  */
-export function buildAss(cues, { style = 'classic', width = 1080, height = 1920, font = 'Vazirmatn' } = {}) {
+export function buildAss(
+  cues,
+  { style = 'classic', width = 1080, height = 1920, font = 'Vazirmatn', fontScale = 0.055 } = {},
+) {
   const named = CAPTION_STYLES[style] ? style : 'classic'
-  const fontSize = Math.round(Math.min(width, height) * 0.055)
+  const scale = Math.min(0.2, Math.max(0.02, Number(fontScale) || 0.055))
+  const fontSize = Math.round(Math.min(width, height) * scale)
   const marginBottom = Math.round(height * 0.06)
 
   const colours =

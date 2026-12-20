@@ -1265,6 +1265,7 @@ async function applyCaptionStyle() {
     const response = await api('POST', '/api/subtitles/ass', {
       projectId: videoState.projectId,
       style: $v('#assStyle').value || 'highlight',
+      fontScale: Number($v('#assFontScale').value) || undefined,
     })
     vSet('#assStyleStatus', `ASS ساخته شد: ${response.cues} خط · استایل ${response.style}`)
     toast('استایل زیرنویس اعمال شد', 'ok')
