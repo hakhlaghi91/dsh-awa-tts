@@ -223,12 +223,16 @@ export function buildAss(
 
   const hasBackground = Boolean(background) || named === 'box'
   const borderStyle = hasBackground ? 3 : 1
-  const backColour = named === 'box' && !background
-    ? BOX_BLUE
-    : background
-      ? toAssColour(background, backgroundOpacity)
-      : '&H80000000'
-  const outline = hasBackground ? 12 : 3
+  // With BorderStyle 3 libass paints the box with the outline colour, not the
+  // back colour, so the chosen background goes there (alpha included).
+  const boxColour = background
+    ? toAssColour(background, backgroundOpacity)
+    : named === 'box'
+      ? BOX_BLUE
+      : '&H00000000'
+  const outlineColour = hasBackground ? boxColour : '&H00000000'
+  const backColour = hasBackground ? boxColour : '&H80000000'
+  const outline = hasBackground ? Math.max(6, Math.round(size * 0.18)) : 3
   const margin = Math.min(Math.round(width / 3), Math.max(0, Math.round(padding)))
 
   const header = [
@@ -243,7 +247,7 @@ export function buildAss(
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${font},${size},${colours.primary},${colours.secondary},&H00000000,${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},1,2,${margin},${margin},${marginBottom},1`,
+    `Style: Default,${font},${size},${colours.primary},${colours.secondary},${outlineColour},${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},1,2,${margin},${margin},${marginBottom},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
