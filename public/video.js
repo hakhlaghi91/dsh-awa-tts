@@ -1290,6 +1290,8 @@ async function autoGenerateSubtitles() {
       projectId: videoState.projectId,
       engine: $v('#autoEngine').value,
       style: $v('#autoStyle').value,
+      maxSeconds: Number($v('#autoMaxSeconds').value) || 0,
+      maxChars: Number($v('#autoMaxChars').value) || 0,
       save: false,
     })
     openCaptionReview(response.srt, response.style)

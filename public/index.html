@@ -592,6 +592,14 @@
                   <option value="pop">پاپ</option>
                 </select>
               </label>
+              <label class="field small">
+                <span>حداکثر مدت خط (ثانیه)</span>
+                <input id="autoMaxSeconds" type="number" min="0" max="60" step="1" value="6" />
+              </label>
+              <label class="field small">
+                <span>حداکثر کاراکتر خط</span>
+                <input id="autoMaxChars" type="number" min="0" max="500" step="10" value="84" />
+              </label>
               <button id="autoGenerate" class="btn primary" type="button">تولید زیرنویس</button>
             </div>
             <p id="autoStatus" class="muted small"></p>
