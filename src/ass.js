@@ -261,10 +261,10 @@ const positionedWordEvents = (
 ) => {
   const words = wordsFor(cue)
   if (!words.length) return []
-  // Vazirmatn averages about a third of the font size per character
-  // (measured by rendering a word and counting its pixels).
-  const space = fontSize * 0.22
-  const estimate = (text) => [...String(text)].length * fontSize * 0.34
+  // Advances read from Vazirmatn itself: Persian letters average 0.68 of the
+  // font size and a space is 0.269 (measured from the font's hmtx table).
+  const space = fontSize * 0.269
+  const estimate = (text) => [...String(text)].length * fontSize * 0.68
   const usable = Math.max(80, width - 2 * margin)
   const rows = []
   let row = []
