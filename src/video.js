@@ -1095,6 +1095,13 @@ export function videoRoutes({ videoStore }) {
             width: Number(body.width) || 1080,
             height: Number(body.height) || 1920,
             fontScale: Number(body.fontScale) || undefined,
+            fontSize: Number(body.fontSize) || 0,
+            bidi: 'logical',
+            padding: body.padding === undefined ? undefined : Number(body.padding),
+            background: typeof body.background === 'string' ? body.background : undefined,
+            backgroundOpacity:
+              body.backgroundOpacity === undefined ? undefined : Number(body.backgroundOpacity),
+            lineHeight: body.lineHeight === undefined ? undefined : Number(body.lineHeight),
           })
           let saved = null
           if (project && body.save !== false) {
@@ -1196,10 +1203,17 @@ export function videoRoutes({ videoStore }) {
             text: String(row.label),
           }))
         }
-        if (cues?.length && body.maxSeconds === undefined && body.maxChars === undefined) {
-          // Cut like Concat does for this style, unless the caller asked.
-          const limits = LAYOUT_LIMITS[body.style] ?? LAYOUT_LIMITS.highlight
-          if (limits) cues = resegment(cues, limits)
+        if (cues?.length) {
+          // The caller's own limits win (0 disables one of them); only a
+          // caller that asked for neither gets the style's cutting limits.
+          const limits =
+            body.maxSeconds === undefined && body.maxChars === undefined
+              ? LAYOUT_LIMITS[body.style] ?? LAYOUT_LIMITS.highlight
+              : {
+                  maxSeconds: body.maxSeconds === undefined ? 0 : Number(body.maxSeconds) || 0,
+                  maxChars: body.maxChars === undefined ? 0 : Number(body.maxChars) || 0,
+                }
+          if (limits && (limits.maxSeconds || limits.maxChars)) cues = resegment(cues, limits)
         }
         if (!cues?.length) {
           throw new AwaError(
@@ -1215,8 +1229,9 @@ export function videoRoutes({ videoStore }) {
           height: Number(body.height) || 1920,
           fontScale: Number(body.fontScale) || undefined,
           fontSize: Number(body.fontSize) || 0,
-          bidi: 'logical',
+          bidi: body.bidi === 'visual' ? 'visual' : 'logical',
           padding: body.padding === undefined ? undefined : Number(body.padding),
+          lineHeight: body.lineHeight === undefined ? undefined : Number(body.lineHeight),
           background: typeof body.background === 'string' ? body.background : undefined,
           backgroundOpacity:
             body.backgroundOpacity === undefined ? undefined : Number(body.backgroundOpacity),
@@ -1232,6 +1247,7 @@ export function videoRoutes({ videoStore }) {
             fontScale: Number(body.fontScale) || undefined,
             fontSize: Number(body.fontSize) || 0,
             padding: body.padding === undefined ? undefined : Number(body.padding),
+            lineHeight: body.lineHeight === undefined ? undefined : Number(body.lineHeight),
             background: typeof body.background === 'string' ? body.background : undefined,
             backgroundOpacity:
               body.backgroundOpacity === undefined ? undefined : Number(body.backgroundOpacity),

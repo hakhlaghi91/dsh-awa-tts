@@ -41,6 +41,107 @@ describe('caption styles', () => {
     assert.ok(xs[0] > xs[1])
   })
 
+  it('measures RTL word positions from the font advances, on one row', () => {
+    const text = 'من هوش مصنوعی هستم و می‌خوام به شما جوک'
+    const words = text
+      .split(/\s+/)
+      .map((t, i) => ({ start: i * 0.5, end: (i + 1) * 0.5, text: t }))
+    const ass = buildAss([{ start: 0, end: 4.5, text, words }], { style: 'highlight', fontSize: 59 })
+    const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
+    const placed = new Map()
+    for (const line of lines) {
+      const word = line.slice(line.lastIndexOf(',,') + 2).replace(/\{[^}]*\}/g, '')
+      if (!placed.has(word)) {
+        const [, x, y] = /pos\((\d+),(\d+)\)/.exec(line)
+        placed.set(word, { x: Number(x), y: Number(y) })
+      }
+    }
+    // all words on one row, the first word at the right, each next one to its left
+    const order = text.split(/\s+/)
+    assert.equal(new Set([...placed.values()].map((p) => p.y)).size, 1)
+    for (let i = 1; i < order.length; i += 1) {
+      assert.ok(placed.get(order[i]).x < placed.get(order[i - 1]).x, order[i])
+    }
+    // neighbouring word centres are half their advances plus one space apart
+    // (font units / 3500 * 59): first row spans 677px, centred in 1080
+    assert.ok(Math.abs(placed.get(order[0]).x - 857) <= 2)
+    assert.ok(Math.abs(placed.get(order.at(-1)).x - 236) <= 2)
+  })
+
+  it('lays LTR highlight words left to right', () => {
+    const text = 'hello brave new world'
+    const words = text
+      .split(' ')
+      .map((t, i) => ({ start: i * 0.5, end: (i + 1) * 0.5, text: t }))
+    const ass = buildAss([{ start: 0, end: 2, text, words }], { style: 'highlight', fontSize: 59 })
+    const xOf = (word) => {
+      const line = ass.split('\n').find((l) => l.endsWith(`}${word}`))
+      return Number(/pos\((\d+),/.exec(line)[1])
+    }
+    assert.ok(xOf('hello') < xOf('brave'))
+    assert.ok(xOf('brave') < xOf('new'))
+    assert.ok(xOf('new') < xOf('world'))
+  })
+
+  it('line height sets the gap between wrapped rows', () => {
+    const text = 'من هوش مصنوعی هستم و می‌خوام به شما جوک'
+    const words = text
+      .split(/\s+/)
+      .map((t, i) => ({ start: i * 0.5, end: (i + 1) * 0.5, text: t }))
+    const rowsOf = (lineHeight) => {
+      const ass = buildAss([{ start: 0, end: 4.5, text, words }], {
+        style: 'highlight',
+        fontSize: 120,
+        lineHeight,
+      })
+      const ys = new Set()
+      for (const line of ass.split('\n')) {
+        if (line.startsWith('Dialogue')) ys.add(Number(/pos\(\d+,(\d+)\)/.exec(line)[1]))
+      }
+      return [...ys].sort((a, b) => a - b)
+    }
+    const tight = rowsOf(1.2)
+    const loose = rowsOf(2)
+    assert.equal(tight.length, 2)
+    assert.equal(loose.length, 2)
+    assert.equal(tight[1] - tight[0], Math.round(120 * 1.2))
+    assert.equal(loose[1] - loose[0], 240)
+    assert.deepEqual(rowsOf(1.35), rowsOf(undefined))
+  })
+
+  it('plain captions also honour line height when they wrap', () => {
+    const text = 'من هوش مصنوعی هستم و می‌خوام به شما جوک'
+    const ysOf = (lineHeight) => {
+      const ass = buildAss([{ start: 0, end: 4.5, text }], {
+        style: 'classic',
+        fontSize: 120,
+        lineHeight,
+      })
+      return ass
+        .split('\n')
+        .filter((line) => line.startsWith('Dialogue'))
+        .map((line) => Number(/pos\(\d+,(\d+)\)/.exec(line)[1]))
+        .sort((a, b) => a - b)
+    }
+    const tight = ysOf(1.2)
+    const loose = ysOf(2)
+    assert.equal(tight.length, 2)
+    assert.equal(loose.length, 2)
+    assert.equal(tight[1] - tight[0], 144)
+    assert.equal(loose[1] - loose[0], 240)
+    assert.equal(ysOf(undefined)[1] - ysOf(undefined)[0], 162)
+  })
+
+  it('honours an exact font size and the default 60% box opacity', () => {
+    const ass = buildAss(CUES, { fontSize: 77, background: '#000000', backgroundOpacity: 0.6 })
+    const style = ass.split('\n').find((line) => line.startsWith('Style:'))
+    assert.equal(style.split(',')[2], '77')
+    assert.match(style, /&H66000000/)
+    const auto = buildAss(CUES, { width: 1080, height: 1920 })
+    const autoStyle = auto.split('\n').find((line) => line.startsWith('Style:'))
+    assert.equal(autoStyle.split(',')[2], String(Math.round(1080 * 0.055)))
+  })
+
   it('keeps RTL lines in logical order', () => {
     // the helper still exists for callers that need the visual form
     assert.equal(visualOrder('سلام من علی هستم'), 'هستم علی من سلام')
@@ -100,6 +201,9 @@ describe('caption styles', () => {
     const style = ass.split('\n').find((line) => line.startsWith('Style:'))
     assert.match(style, /&H800000FF/) // 50% alpha, red in BGR
     assert.match(style, /,2,24,24,/)
+    assert.equal(style.split(',')[17], '0') // no shadow copy: the box paints once
+    const plain = buildAss(CUES).split('\n').find((line) => line.startsWith('Style:'))
+    assert.equal(plain.split(',')[17], '1')
   })
 
   it('estimates word timings when the engine gave none', () => {

@@ -1277,8 +1277,13 @@ async function applyCaptionStyle() {
       style: $v('#assStyle').value || 'highlight',
       fontSize: Number($v('#assFontPx').value) || undefined,
       padding: Number($v('#assPadding').value) || 0,
+      lineHeight: Number($v('#assLineHeight').value) || undefined,
       background: $v('#assBackground').value,
       backgroundOpacity: (Number($v('#assBackgroundOpacity').value) || 0) / 100,
+      // The re-cut above already saved the cues at the requested limits;
+      // style them as they are instead of cutting a second time.
+      maxSeconds: 0,
+      maxChars: 0,
     })
     vSet('#assStyleStatus', `ASS ساخته شد: ${response.cues} خط · استایل ${response.style}`)
     toast('استایل زیرنویس اعمال شد', 'ok')
@@ -1300,18 +1305,23 @@ async function autoGenerateSubtitles() {
   button.disabled = true
   vSet('#autoStatus', 'در حال تشخیص گفتار…')
   try {
-    const response = await api('POST', '/api/subtitles/transcribe', {
-      projectId: videoState.projectId,
-      engine: $v('#autoEngine').value,
+    const settings = {
       style: $v('#autoStyle').value,
       fontSize: Number($v('#autoFontPx').value) || undefined,
       padding: Number($v('#autoPadding').value) || 0,
+      lineHeight: Number($v('#autoLineHeight').value) || undefined,
       background: $v('#autoBackground').value,
       backgroundOpacity: (Number($v('#autoBackgroundOpacity').value) || 0) / 100,
       maxSeconds: Number($v('#autoMaxSeconds').value) || 0,
       maxChars: Number($v('#autoMaxChars').value) || 0,
+    }
+    const response = await api('POST', '/api/subtitles/transcribe', {
+      projectId: videoState.projectId,
+      engine: $v('#autoEngine').value,
+      ...settings,
       save: false,
     })
+    videoState.reviewSettings = settings
     openCaptionReview(response.srt, response.style)
     vSet('#autoStatus', `${response.cues} خط · ${response.seconds} ثانیه · ${response.engine}`)
   } catch (error) {
@@ -1355,9 +1365,13 @@ async function saveCaptionReview() {
   vSet('#captionStatus', 'در حال ذخیره…')
   try {
     await api('POST', `/api/video/projects/${videoState.projectId}/subtitles`, { srt })
+    // The review SRT was already cut by the transcribe route and edited by
+    // hand, so style it as-is instead of cutting it again.
     await api('POST', '/api/subtitles/ass', {
       projectId: videoState.projectId,
-      style: videoState.reviewStyle ?? 'classic',
+      ...(videoState.reviewSettings ?? { style: videoState.reviewStyle ?? 'classic' }),
+      maxSeconds: 0,
+      maxChars: 0,
     })
     $v('#captionReview').classList.add('hidden')
     vSet('#captionStatus', '')

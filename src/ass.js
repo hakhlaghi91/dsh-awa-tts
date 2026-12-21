@@ -9,6 +9,8 @@
  * @module ass
  */
 
+import { VAZIRMATN } from './ass-metrics.js'
+
 export const CAPTION_STYLES = {
   classic: { label: 'کلاسیک', description: 'متن سفید با حاشیهٔ سیاه' },
   highlight: { label: 'هایلایت کلمه‌به‌کلمه', description: 'کلمهٔ در حال گفتن رنگی می‌شود' },
@@ -251,26 +253,24 @@ const wordEvents = (
 }
 
 /**
- * One Dialogue per word per state, each containing a SINGLE word. A bidi
- * player has nothing to reorder inside a one word run, so the sentence keeps
- * its order while the highlight moves from word to word.
+ * Wrap words into rows that fit the usable width. Each word is measured with
+ * the font's own shaped advances (HarfBuzz, RTL shaping), scaled the way libass
+ * scales a style: the font size spans the face's ascent + descent
+ * (winAscent + winDescent), not one em.
  */
-const positionedWordEvents = (
-  cue,
-  { width, height, fontSize, margin, marginBottom, colour = YELLOW, dimUpcoming = true },
-) => {
-  const words = wordsFor(cue)
-  if (!words.length) return []
-  // Advances read from Vazirmatn itself: Persian letters average 0.68 of the
-  // font size and a space is 0.269 (measured from the font's hmtx table).
-  const space = fontSize * 0.269
-  const estimate = (text) => [...String(text)].length * fontSize * 0.68
+const layoutRows = (words, { width, fontSize, margin, font }) => {
+  const metrics = /^vazirmatn/i.test(String(font ?? '')) ? VAZIRMATN : null
+  const space = metrics ? (metrics.space / metrics.lineUnits) * fontSize : fontSize * 0.4
+  const measure = (text) =>
+    metrics
+      ? (advanceUnits(text, metrics) / metrics.lineUnits) * fontSize
+      : [...String(text)].length * fontSize * 0.45
   const usable = Math.max(80, width - 2 * margin)
   const rows = []
   let row = []
   let rowWidth = 0
   for (const word of words) {
-    const size = estimate(word.text)
+    const size = measure(word.text)
     if (row.length && rowWidth + space + size > usable) {
       rows.push({ items: row, width: rowWidth })
       row = []
@@ -280,15 +280,48 @@ const positionedWordEvents = (
     row.push({ word, size })
   }
   if (row.length) rows.push({ items: row, width: rowWidth })
+  return { rows, space }
+}
 
-  const lineHeight = Math.round(fontSize * 1.35)
+/** Rows for a plain (not word-by-word) caption; explicit newlines stay breaks. */
+const plainRows = (text, { width, fontSize, margin, font }) => {
+  const rows = []
+  for (const paragraph of String(text).split('\n')) {
+    const words = paragraph.trim().split(/\s+/).filter(Boolean).map((word) => ({ text: word }))
+    if (words.length) rows.push(...layoutRows(words, { width, fontSize, margin, font }).rows)
+  }
+  return rows
+}
+
+/** Row pitch: a multiple of the font size, 1.35 when unset or invalid. */
+const rowPitch = (fontSize, lineHeight) =>
+  Math.round(fontSize * (Number(lineHeight) > 0 ? Number(lineHeight) : 1.35))
+
+/**
+ * One Dialogue per word per state, each containing a SINGLE word. A bidi
+ * player has nothing to reorder inside a one word run, so the sentence keeps
+ * its order while the highlight moves from word to word.
+ */
+const positionedWordEvents = (
+  cue,
+  { width, height, fontSize, margin, marginBottom, colour = YELLOW, dimUpcoming = true, font = 'Vazirmatn', lineHeight = 1.35 },
+) => {
+  const words = wordsFor(cue)
+  if (!words.length) return []
+  const rtl = isRtl(cue.text)
+  const { rows, space } = layoutRows(words, { width, fontSize, margin, font })
+
+  // Row height as a multiple of the font size; the default keeps a little
+  // air between two rows, a larger value spreads them out.
+  const rowGap = rowPitch(fontSize, lineHeight)
   const events = []
   rows.forEach((current, rowIndex) => {
     // row 1 is the start of the sentence: the top row
-    const y = Math.round(height - marginBottom - (rows.length - 1 - rowIndex) * lineHeight)
-    let right = width / 2 + current.width / 2
+    const y = Math.round(height - marginBottom - (rows.length - 1 - rowIndex) * rowGap)
+    // RTL rows start at the right edge, LTR rows at the left; both centred.
+    let edge = rtl ? width / 2 + current.width / 2 : width / 2 - current.width / 2
     for (const { word, size } of current.items) {
-      const x = Math.round(right - size / 2)
+      const x = Math.round(rtl ? edge - size / 2 : edge + size / 2)
       const text = escapeText(word.text)
       const at = (from, to, tags) =>
         events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},Default,,0,0,0,,{\\an5\\pos(${x},${y})${tags}}${text}`)
@@ -299,10 +332,40 @@ const positionedWordEvents = (
       }
       if (finish > start) at(start, finish, `\\1c${colour}`)
       if (cue.end > finish) at(finish, cue.end, `\\1c${WHITE}`)
-      right -= size + space
+      edge += rtl ? -(size + space) : size + space
     }
   })
   return events
+}
+
+/**
+ * Advance width of one word in font units. Letters join according to their
+ * baked flags, and a lam + alef pair is the one ligature glyph the font makes.
+ */
+const advanceUnits = (text, metrics) => {
+  const cps = [...String(text)].map((ch) => ch.codePointAt(0))
+  const info = (cp) => metrics.adv[cp.toString(16)]
+  let total = 0
+  for (let i = 0; i < cps.length; i += 1) {
+    const cp = cps[i]
+    const next = cps[i + 1]
+    if (cp === 0x644 && next !== undefined) {
+      const ligature = metrics.ligatures[`644+${next.toString(16)}`]
+      if (ligature !== undefined) {
+        total += ligature
+        i += 1
+        continue
+      }
+    }
+    const glyph = info(cp)
+    if (!glyph) continue
+    const before = i > 0 ? info(cps[i - 1]) : null
+    const after = next !== undefined ? info(next) : null
+    const joinsBefore = Boolean(before && before[4] & 2 && glyph[4] & 1)
+    const joinsAfter = Boolean(after && glyph[4] & 2 && after[4] & 1)
+    total += joinsBefore && joinsAfter ? glyph[3] : joinsBefore ? glyph[2] : joinsAfter ? glyph[1] : glyph[0]
+  }
+  return total
 }
 
 /**
@@ -323,6 +386,7 @@ export function buildAss(
     fontSize = 0,
     bidi = 'logical',
     padding = 40,
+    lineHeight = 1.35,
     background = '',
     backgroundOpacity = 0.6,
   } = {},
@@ -351,6 +415,9 @@ export function buildAss(
   const outlineColour = hasBackground ? boxColour : '&H00000000'
   const backColour = hasBackground ? boxColour : '&H80000000'
   const outline = hasBackground ? Math.max(6, Math.round(size * 0.18)) : 3
+  // A box style draws its shadow as a second copy of the box, so keeping the
+  // shadow on would paint the box twice and make the chosen opacity stronger.
+  const shadow = hasBackground ? 0 : 1
   const margin = Math.min(Math.round(width / 3), Math.max(0, Math.round(padding)))
 
   const header = [
@@ -365,7 +432,7 @@ export function buildAss(
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${font},${size},${colours.primary},${colours.secondary},${outlineColour},${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},1,2,${margin},${margin},${marginBottom},1`,
+    `Style: Default,${font},${size},${colours.primary},${colours.secondary},${outlineColour},${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},2,${margin},${margin},${marginBottom},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -455,7 +522,7 @@ export function buildAss(
       case 'highlight':
         if (bidi === 'logical') {
           cueEvents.push(
-            ...positionedWordEvents(cue, { width, height, fontSize: size, margin, marginBottom }),
+            ...positionedWordEvents(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight }),
           )
         } else {
           cueEvents.push(
@@ -503,8 +570,22 @@ export function buildAss(
       case 'typewriter':
         cueEvents.push(...wordEvents(cue, { bidi, width, height, fontSize: size, margin, marginBottom }))
         break
-      default:
-        line(shown)
+      default: {
+        // libass has no line-height setting, so a wrapped plain caption is
+        // placed row by row at the same pitch as the animated styles.
+        const wrapped = bidi === 'visual' ? [] : plainRows(cue.text, { width, fontSize: size, margin, font })
+        if (wrapped.length > 1) {
+          const gap = rowPitch(size, lineHeight)
+          wrapped.forEach((current, rowIndex) => {
+            const y = Math.round(height - marginBottom - (wrapped.length - 1 - rowIndex) * gap)
+            const body = current.items.map(({ word }) => escapeText(word.text)).join(' ')
+            line(`{\\an2\\pos(${Math.round(width / 2)},${y})}${body}`)
+          })
+        } else {
+          line(shown)
+        }
+        break
+      }
     }
     const rows = (text) => (text.match(/\\N/g) ?? []).length + 1
     for (const event of cueEvents) {

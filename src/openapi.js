@@ -111,6 +111,92 @@ export function buildOpenApi({ version, url }) {
           responses: { 200: ok('Extracted SRT and metadata'), 400: errorResponse, 502: errorResponse, 503: errorResponse, 504: errorResponse },
         },
       },
+      '/api/subtitles/stt-engines': {
+        get: {
+          summary: 'Installed STT engines and every caption style',
+          responses: { 200: ok('Engines and caption styles') },
+        },
+      },
+      '/api/subtitles/transcribe': {
+        post: {
+          summary: 'Transcribe speech to SRT and styled ASS',
+          description:
+            'Runs a local STT engine over project media or a URL. Word timings drive the highlight style. Cue cutting defaults to maxSeconds 6 and maxChars 84; 0 disables a limit.',
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              properties: {
+                projectId: { type: 'string', description: 'Project whose media is transcribed' },
+                url: { type: 'string', description: 'Video URL to transcribe when no projectId is given' },
+                engine: { type: 'string', enum: ['vosk-fa', 'vosk-en', 'faster-whisper', 'whisper-fa'] },
+                language: { type: 'string' },
+                style: { type: 'string', default: 'classic' },
+                width: { type: 'integer', default: 1080 },
+                height: { type: 'integer', default: 1920 },
+                fontScale: { type: 'number', default: 0.055 },
+                fontSize: { type: 'integer', description: 'Exact caption size in px; 0 or omitted = auto' },
+                padding: { type: 'integer', default: 40, description: 'Side margin in px (wrap width)' },
+                lineHeight: { type: 'number', default: 1.35, description: 'Row pitch as a multiple of the font size' },
+                background: { type: 'string', description: 'Box colour #RRGGBB; empty = no box' },
+                backgroundOpacity: { type: 'number', default: 0.6, minimum: 0, maximum: 1 },
+                maxSeconds: { type: 'number', default: 6, description: 'Longest cue in seconds; 0 disables' },
+                maxChars: { type: 'integer', default: 84, description: 'Longest cue in characters; 0 disables' },
+                save: { type: 'boolean', default: true },
+              },
+            }),
+          },
+          responses: { 200: ok('SRT, ASS and metadata'), 400: errorResponse, 404: errorResponse, 502: errorResponse },
+        },
+      },
+      '/api/subtitles/ass': {
+        post: {
+          summary: 'Restyle SRT or project subtitles into ASS',
+          description:
+            'When both maxSeconds and maxChars are omitted the style cut limits apply; send either to use your own limits (a missing one counts as 0, 0 disables). lineHeight is honoured by classic and highlight.',
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              properties: {
+                projectId: { type: 'string' },
+                srt: { type: 'string' },
+                style: { type: 'string', default: 'classic' },
+                width: { type: 'integer', default: 1080 },
+                height: { type: 'integer', default: 1920 },
+                fontScale: { type: 'number', default: 0.055 },
+                fontSize: { type: 'integer', description: 'Exact caption size in px; 0 or omitted = auto' },
+                padding: { type: 'integer', default: 40, description: 'Side margin in px (wrap width)' },
+                lineHeight: { type: 'number', default: 1.35, description: 'Row pitch as a multiple of the font size' },
+                background: { type: 'string', description: 'Box colour #RRGGBB; empty = no box' },
+                backgroundOpacity: { type: 'number', default: 0.6, minimum: 0, maximum: 1 },
+                maxSeconds: { type: 'number', description: 'Longest cue in seconds; 0 disables' },
+                maxChars: { type: 'integer', description: 'Longest cue in characters; 0 disables' },
+                bidi: { type: 'string', enum: ['logical', 'visual'], default: 'logical' },
+              },
+            }),
+          },
+          responses: { 200: ok('ASS and cues'), 400: errorResponse, 404: errorResponse },
+        },
+      },
+      '/api/subtitles/resegment': {
+        post: {
+          summary: 'Re-cut SRT or project subtitles at word boundaries',
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              properties: {
+                projectId: { type: 'string' },
+                srt: { type: 'string' },
+                maxSeconds: { type: 'number', default: 6, description: 'Longest cue in seconds; 0 disables' },
+                maxChars: { type: 'integer', default: 84, description: 'Longest cue in characters; 0 disables' },
+              },
+            }),
+          },
+          responses: { 200: ok('Re-cut SRT'), 400: errorResponse, 404: errorResponse },
+        },
+      },
       '/api/translate': {
         post: {
           summary: 'Translate an SRT to Persian, preserving cue timings',

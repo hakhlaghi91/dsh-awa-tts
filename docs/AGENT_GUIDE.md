@@ -892,12 +892,45 @@ curl -s -X PATCH $BASE/api/settings -H 'content-type: application/json' -d '{"mo
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/subtitles/stt-engines` | Installed STT engines (with language) and every caption style |
-| POST | `/api/subtitles/transcribe` | Transcribe a project's media or a video URL: `{ projectId \| url, engine, language?, style?, save?, width?, height? }` returns `srt`, `ass`, `cues`, `seconds` |
-| POST | `/api/subtitles/ass` | Restyle SRT (or a project's subtitles) into ASS: `{ projectId?, srt?, style, width?, height? }` |
+| POST | `/api/subtitles/transcribe` | Transcribe a project's media or a video URL and build SRT + ASS: `{ projectId \| url, engine, language?, style?, save?, ...style options }` returns `srt`, `ass`, `cues`, `seconds`, `engine`, `style`, `saved` |
+| POST | `/api/subtitles/ass` | Restyle SRT (or a project's subtitles) into ASS: `{ projectId?, srt?, style, ...style options }` returns `ass`, `cues`, `style` |
+| POST | `/api/subtitles/resegment` | Re-cut SRT or a project's subtitles at word boundaries: `{ projectId?, srt?, maxSeconds?, maxChars? }` returns `srt`, `cues` |
 
-Engines: `vosk-fa` (fastest), `vosk-en`, `faster-whisper` (multilingual, auto language) and `whisper-fa` (Persian fine-tune, most accurate). Engines run locally; word timings are used by the karaoke caption styles.
+Engines: `vosk-fa` (fastest), `vosk-en`, `faster-whisper` (multilingual, auto language) and `whisper-fa` (Persian fine-tune, most accurate). Engines run locally and return word timings. The `highlight` style turns each spoken word yellow at its real `word.start`/`word.end`, so it follows the audio. When a cue has no word timings (hand-written or translated SRT), word timing is estimated in proportion to word length.
 
-Caption styles: `classic`, `highlight`, `words`, `karaoke`, `bounce`, `zoom`, `rainbow`, `typewriter`, `pop`, `fade`, `slide`, `shake`, `box`.
+Style options shared by `/api/subtitles/transcribe` and `/api/subtitles/ass`:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `style` | `classic` | Caption animation id (list below) |
+| `width`, `height` | 1080, 1920 | ASS script size |
+| `fontSize` | auto | Exact caption size in pixels; auto is `round(min(width, height) * fontScale)` |
+| `fontScale` | 0.055 | Size fraction used when `fontSize` is omitted |
+| `padding` | 40 | Side margin in pixels (`MarginL`/`MarginR`); narrows the usable wrap width. It is not the box inner padding |
+| `lineHeight` | 1.35 | Row pitch as a multiple of the font size; `0` falls back to 1.35 |
+| `background` | none | Box colour as `#RRGGBB`; setting it switches to an opaque box (`BorderStyle 3`) |
+| `backgroundOpacity` | 0.6 | Box opacity from 0 to 1; written as alpha in the ASS colour |
+| `maxSeconds`, `maxChars` | see below | Longest cue in seconds / characters; `0` disables that limit |
+
+Cue cutting rules:
+
+- `/api/subtitles/transcribe` and `/api/subtitles/resegment` default to `maxSeconds: 6`, `maxChars: 84`; `0` disables one limit.
+- `/api/subtitles/ass` uses the caller's values when either `maxSeconds` or `maxChars` is sent (the missing one counts as `0`); when both are omitted it cuts with the style's own limits (`highlight`: 28 chars / 3 s, `classic`: 32 / 3, `pop`: 24 / 2.5, `flash`: 16 / 1, ...). Send `0` for both to keep the cues exactly as given.
+- Word timings from STT are preserved when a cue is split.
+
+`lineHeight` is honoured by `classic` (wrapped rows are placed manually) and `highlight` (positioned word events). The other animated styles (`fade`, `slide`, `shake`, `box`, `words`, `karaoke`, `bounce`, `zoom`, `pop`, `flash`, `subtle`, `rainbow`, `typewriter`) still let libass wrap one dialogue, so they use libass's built-in row spacing and ignore `lineHeight`. Those multi-word single-dialogue styles can also reorder RTL words when per-word styling changes; `classic` and `highlight` are the safe choices for Persian.
+
+Caption styles: `classic`, `highlight`, `words`, `karaoke`, `bounce`, `zoom`, `rainbow`, `typewriter`, `pop`, `fade`, `slide`, `shake`, `box`, `flash`, `subtle`.
+
+```bash
+# Style a project's subtitles: 80px, red box at 60%, 1.6 row pitch
+curl -s -X POST $BASE/api/subtitles/ass -H 'content-type: application/json' \
+  -d '{"projectId":"vid_...","style":"highlight","fontSize":80,"padding":40,"lineHeight":1.6,"background":"#FF0000","backgroundOpacity":0.6}' | jq -r '.ass'
+
+# Transcribe and style in one call without saving yet
+curl -s -X POST $BASE/api/subtitles/transcribe -H 'content-type: application/json' \
+  -d '{"projectId":"vid_...","engine":"vosk-fa","style":"highlight","maxSeconds":6,"maxChars":84,"save":false}' | jq '{cues, seconds, engine, srt, ass}'
+```
 
 ## Compressing a render
 
@@ -907,4 +940,4 @@ Caption styles: `classic`, `highlight`, `words`, `karaoke`, `bounce`, `zoom`, `r
 
 `POST /api/video/projects/{id}/render-hardware` with `{ token?, quality?, codec?, bitrate?, fps?, input?: "file" | "frames", burnSubtitles? }` encodes with the Android MediaCodec app when it is reachable. The app announces its token to `POST /api/video/hw-encoder/announce`; `GET /api/video/hw-encoder` says whether one is known. `input: "file"` (default) sends the rendered file once and lets the app decode and encode locally; `input: "frames"` streams raw frames.
 
-The same features are exposed over MCP (`awa` server in `mcp/`): `subtitles_transcribe`, `subtitles_ass`, `subtitles_stt_engines`, `video_compress`, `video_render_hardware`, `video_task_status`.
+The same features are exposed over MCP (`awa` server in `mcp/`): `subtitles_transcribe`, `subtitles_ass`, `subtitles_resegment`, `subtitles_stt_engines`, `video_compress`, `video_render_hardware`, `video_task_status`. The subtitle tools accept the same style options (`fontSize`, `fontScale`, `padding`, `lineHeight`, `background`, `backgroundOpacity`, `maxSeconds`, `maxChars`, `bidi`).

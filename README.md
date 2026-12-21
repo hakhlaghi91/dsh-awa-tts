@@ -97,6 +97,9 @@ The server ships a small RTL Persian console at `/` with no build step:
   audio waveform, tool sheets and a segment inspector:
   - import a video (upload or YouTube with a quality picker and cookie box);
   - store, translate or extract subtitles;
+  - generate captions from speech (STT) and style them: word-by-word highlight
+    synced to word timings, exact font size, padding, background colour/opacity,
+    row height, cue length limits;
   - generate the Awa dub and mix it with the original audio at any percentage;
   - add text, scene effects, colour filters, sound effects, fades and keyframes;
   - build the CapCut draft and edit it, with undo/redo history;
@@ -140,6 +143,10 @@ desired.)
 | POST | `/api/style/analyze` | Let a text model pick an emotion per cue |
 | POST | `/api/voice/preview` | Synthesize a short WAV voice sample |
 | POST | `/api/subtitles/extract` | Extract SRT from a YouTube URL (transcript API or yt-dlp) |
+| GET | `/api/subtitles/stt-engines` | Installed STT engines and every caption style |
+| POST | `/api/subtitles/transcribe` | Transcribe project media or a URL to SRT + styled ASS (local STT engines, word timings) |
+| POST | `/api/subtitles/ass` | Restyle SRT or project subtitles into ASS (font size, padding, row height, box colour/opacity, cue limits) |
+| POST | `/api/subtitles/resegment` | Re-cut SRT or project subtitles at word boundaries |
 | POST | `/api/translate` | Translate SRT to Persian, keeping cue timings |
 | GET | `/api/dsh/providers` | Providers and models configured in the DSH profile |
 | GET | `/api/video/system` | Toolchain (ffmpeg, ffprobe, yt-dlp, capcut-cli) and upload limits |

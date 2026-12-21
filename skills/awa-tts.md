@@ -1,7 +1,7 @@
 ---
 name: awa-tts
-description: تبدیل زیرنویس SRT به گفتار با سرویس محلی Awa TTS (Gemini TTS، چرخش کلیدها، لحن و احساسات، خروجی WAV/MP3)، ویرایش ویدیو با درفت CapCut و رندر در مرورگر، و مدیریت سرور آن. Use when asked to turn subtitles into audio, dub or edit a video, build a CapCut draft, preview a voice, tag emotions, or manage the Awa TTS server.
-whenToUse: هر وقت کاربر خواست زیرنویس یا متن را به صدا تبدیل کند، ویدیویی را دوبله کند، صدا/مدل TTS را ببیند یا تست کند، یا سرور awa-tts را اجرا/تنظیم کند.
+description: تبدیل زیرنویس SRT به گفتار با سرویس محلی Awa TTS (Gemini TTS، چرخش کلیدها، لحن و احساسات، خروجی WAV/MP3)، ساخت زیرنویس خودکار از صدا (STT) و استایل ASS (هایلایت کلمه‌به‌کلمه، پس‌زمینه، فاصلهٔ سطر)، ویرایش ویدیو با درفت CapCut و رندر در مرورگر، و مدیریت سرور آن. Use when asked to turn subtitles into audio, dub or edit a video, generate or style captions (word highlight, background, line height), build a CapCut draft, preview a voice, tag emotions, or manage the Awa TTS server.
+whenToUse: هر وقت کاربر خواست زیرنویس یا متن را به صدا تبدیل کند، ویدیویی را دوبله کند، از روی صدا زیرنویس بسازد یا استایل زیرنویس (هایلایت کلمه، فونت، پس‌زمینه، پدینگ، ارتفاع سطر) را عوض کند، صدا/مدل TTS را ببیند یا تست کند، یا سرور awa-tts را اجرا/تنظیم کند.
 ---
 
 # Awa TTS (آوا)
@@ -92,5 +92,31 @@ curl -s -X POST "$BASE/api/video/projects/$ID/render?fps=30" \
 - فهرست مدل‌ها، صداها، زبان‌ها، لحن‌ها و احساسات: `GET /api/providers`
 - کشف مدل‌های واقعی کلید: `GET /api/models?refresh=1`
 - بدون کلید API: `PATCH /api/settings {"mock": true}`
+
+## زیرنویس خودکار و استایل ASS
+
+```bash
+BASE=http://127.0.0.1:8899
+ID=...
+
+# استایل زیرنویس پروژه (هایلایت کلمه‌به‌کلمه)
+curl -s -X POST $BASE/api/subtitles/ass -H 'content-type: application/json' \
+  -d "{\"projectId\":\"$ID\",\"style\":\"highlight\",\"fontSize\":80,\"padding\":40,\"lineHeight\":1.6,\"background\":\"#000000\",\"backgroundOpacity\":0.6}" | jq -r '.ass'
+
+# رونویسی صدا به زیرنویس + ساخت ASS (بدون ذخیره)
+curl -s -X POST $BASE/api/subtitles/transcribe -H 'content-type: application/json' \
+  -d "{\"projectId\":\"$ID\",\"engine\":\"vosk-fa\",\"style\":\"highlight\",\"maxSeconds\":6,\"maxChars\":84,\"save\":false}" \
+  | jq '{cues, seconds, engine, srt, ass}'
+
+# برش دوبارهٔ خطوط بلند
+curl -s -X POST $BASE/api/subtitles/resegment -H 'content-type: application/json' \
+  -d "{\"projectId\":\"$ID\",\"maxSeconds\":6,\"maxChars\":84}" | jq '{cues, srt}'
+```
+
+- گزینه‌ها: `style` (`classic`, `highlight`, `words`, `karaoke`, `bounce`, `zoom`, `rainbow`, `typewriter`, `pop`, `fade`, `slide`, `shake`, `box`, `flash`, `subtle`)، `fontSize` (پیکسل؛ خالی = خودکار)، `padding` (حاشیهٔ کناری؛ عرض قابل استفاده برای شکستن خط)، `lineHeight` (ضریب فاصلهٔ سطرها، پیش‌فرض ۱.۳۵)، `background` (`#RRGGBB`)، `backgroundOpacity` (۰ تا ۱)، `maxSeconds`/`maxChars` (۰ = غیرفعال).
+- `lineHeight` روی `classic` و `highlight` اعمال می‌شود؛ بقیهٔ استایل‌ها از فاصلهٔ سطر خود libass استفاده می‌کنند.
+- هایلایت کلمه در STT از زمان واقعی کلمات موتور استفاده می‌کند؛ اگر موتور زمان کلمه نداده باشد (SRT دستی/ترجمه) تخمینی بر اساس طول کلمه است.
+- در `/api/subtitles/ass` اگر `maxSeconds`/`maxChars` را نفرستی، محدودیت خود استایل اعمال می‌شود؛ برای حفظ دقیق خطوط فعلی `0` بفرست.
+- ابزارهای MCP: `subtitles_ass`، `subtitles_transcribe`، `subtitles_resegment`، `subtitles_stt_engines`.
 
 مرجع کامل: `/root/projects/awa-tts/docs/AGENT_GUIDE.md`
