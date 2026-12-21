@@ -232,7 +232,7 @@ const wordEvents = (
     const joined = pieces.join(' ')
     // Word events must wrap too, or a long line runs past the margins.
     const text = rtl
-      ? breakVisualLines(joined, { width, fontSize, reverse: true, margin })
+      ? joined
       : joined
     events.push(`Dialogue: 0,${from},${to},Default,,0,0,0,,${anchor}${text}`)
   })
@@ -294,7 +294,7 @@ export function buildAss(
     `PlayResY: ${height}`,
     // 2: no automatic wrapping; the lines are broken here so an RTL block
     // reads from its first line at the top.
-    'WrapStyle: 2',
+    'WrapStyle: 0',
     'ScaledBorderAndShadow: yes',
     '',
     '[V4+ Styles]',
@@ -324,9 +324,7 @@ export function buildAss(
     const rawShown = display(escapeText(cue.text), bidi)
     // Wrap here (WrapStyle 2): in visual order the rows are reversed so the
     // sentence starts on the top row; in logical order the player keeps them.
-    const shown = rtl
-      ? breakVisualLines(rawShown, { width, fontSize: size, margin })
-      : rawShown
+    const shown = rawShown
 
     switch (named) {
       case 'pop':
