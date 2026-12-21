@@ -27,17 +27,17 @@ describe('caption styles', () => {
     }
   })
 
-  it('highlight is one event with every word placed by hand', () => {
+  it('highlight pins every word event to the same anchor', () => {
     const ass = buildAss(CUES, { style: 'highlight' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
-    assert.equal(lines.length, 1) // one per cue
-    const positions = [...lines[0].matchAll(/\\pos\((\d+),(\d+)\)/g)].map((match) => Number(match[1]))
-    assert.equal(positions.length, 2)
-    // the first spoken word sits on the right, the next one to its left
-    assert.ok(positions[0] > positions[1])
-    // karaoke timing in speech order
-    assert.match(lines[0], /\\k\d+}سلام/)
-    assert.match(lines[0], /\\k\d+}دنیا/)
+    assert.equal(lines.length, 2) // one event per word
+    for (const line of lines) assert.match(line, /\\an2\\pos\(\d+,\d+\)/)
+    // the anchor is identical, so nothing can shift between events
+    const anchors = new Set(lines.map((line) => /\\pos\((\d+),(\d+)\)/.exec(line)[0]))
+    assert.equal(anchors.size, 1)
+    // display order is reversed: the first spoken word is drawn last
+    assert.match(lines[0], /\\1c&H0000FFFF}سلام/)
+    assert.match(lines[1], /\\1c&H0000FFFF}دنیا/)
   })
 
   it('puts RTL lines into visual order', () => {
@@ -97,14 +97,12 @@ describe('caption styles', () => {
   it('estimates word timings when the engine gave none', () => {
     const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'words' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
-    assert.equal(lines.length, 1) // one event, karaoke runs inside it
-    const tags = [...lines[0].matchAll(/\\k(\d+)}/g)].map((match) => Number(match[1]))
-    assert.equal(tags.length, 3)
-    assert.ok(tags.every((tag) => tag > 0))
-    // words keep their logical order while their x decreases (right to left)
-    const xs = [...lines[0].matchAll(/\\pos\((\d+),/g)].map((match) => Number(match[1]))
-    assert.equal(xs.length, 3)
-    assert.ok(xs[0] > xs[1] && xs[1] > xs[2])
+    assert.equal(lines.length, 3)
+    // every event keeps the whole line; only the spoken words are visible
+    const plain = (line) => line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim()
+    for (const line of lines) assert.equal(plain(line), 'کلمه زمان بدون')
+    assert.equal((lines[0].match(/\\alpha&HFF&/g) ?? []).length, 2)
+    assert.equal((lines[2].match(/\\alpha&HFF&/g) ?? []).length, 0)
   })
 
   it('escapes braces so ASS tags cannot be injected from the text', () => {
