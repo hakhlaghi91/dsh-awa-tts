@@ -225,7 +225,7 @@ const karaokeBody = (cue, fill = 'k', { rtl = false } = {}) => {
  */
 const wordEvents = (
   cue,
-  { decorate = () => '', showAll = false, width = 1080, fontSize = 60, margin = 40, height = 1920, marginBottom = 115 } = {},
+  { decorate = () => '', showAll = false, width = 1080, fontSize = 60, margin = 40, height = 1920, marginBottom = 115, bidi = 'logical' } = {},
 ) => {
   const words = wordsFor(cue)
   if (!words.length) return []
@@ -335,12 +335,14 @@ export function buildAss(
     const rawShown = display(escapeText(cue.text), bidi)
     // Wrap here (WrapStyle 2): in visual order the rows are reversed so the
     // sentence starts on the top row; in logical order the player keeps them.
-    const shown = rawShown
+    const shown = (bidi === 'visual' && rtl)
+      ? breakVisualLines(rawShown, { width, fontSize: size, margin, reverse: true })
+      : rawShown
 
     switch (named) {
       case 'pop':
         cueEvents.push(
-          ...wordEvents(cue, {
+          ...wordEvents(cue, { bidi,
             width,
             height,
             fontSize: size,
@@ -353,7 +355,7 @@ export function buildAss(
         break
       case 'flash':
         cueEvents.push(
-          ...wordEvents(cue, {
+          ...wordEvents(cue, { bidi,
             width,
             height,
             fontSize: size,
@@ -366,7 +368,7 @@ export function buildAss(
         break
       case 'subtle':
         cueEvents.push(
-          ...wordEvents(cue, {
+          ...wordEvents(cue, { bidi,
             width,
             height,
             fontSize: size,
@@ -396,10 +398,22 @@ export function buildAss(
         )
         break
       case 'highlight':
-        // Any per-word tag (colour or karaoke) makes the player split the line
-        // into runs and lose the right-to-left order. A line level animation
-        // keeps one run, so the text stays in order.
-        line(`{\\fad(180,120)\\t(0,160,\\fscx118\\fscy118)\\t(160,340,\\fscx100\\fscy100)}${shown}`)
+        if (bidi === 'visual') {
+          cueEvents.push(
+            ...wordEvents(cue, {
+              width,
+              height,
+              fontSize: size,
+              margin,
+              marginBottom,
+              showAll: true,
+              decorate: wordState(),
+            }),
+          )
+        } else {
+          // line level: keeps one bidi run so the player's order stays correct
+          line(`{\\fad(180,120)\\t(0,160,\\fscx118\\fscy118)\\t(160,340,\\fscx100\\fscy100)}${shown}`)
+        }
         break
       case 'words':
         line(karaokeBody(cue) ?? text)
@@ -409,7 +423,7 @@ export function buildAss(
         break
       case 'bounce':
         cueEvents.push(
-          ...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom,
+          ...wordEvents(cue, { bidi, width, height, fontSize: size, margin, marginBottom,
             showAll: true,
             decorate: (_word, _index, current) =>
               current ? `{\\t(0,120,\\fscx118\\fscy118)\\t(120,280,\\fscx100\\fscy100)}` : '',
@@ -418,7 +432,7 @@ export function buildAss(
         break
       case 'zoom':
         cueEvents.push(
-          ...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom,
+          ...wordEvents(cue, { bidi, width, height, fontSize: size, margin, marginBottom,
             showAll: true,
             decorate: (_word, _index, current) =>
               current ? `{\\t(0,140,\\fscx145\\fscy145)\\t(140,320,\\fscx100\\fscy100)}` : '',
@@ -427,11 +441,11 @@ export function buildAss(
         break
       case 'rainbow':
         cueEvents.push(
-          ...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom, showAll: true, decorate: (_word, index) => `{\\1c${hueColour(index)}}` }),
+          ...wordEvents(cue, { bidi, width, height, fontSize: size, margin, marginBottom, showAll: true, decorate: (_word, index) => `{\\1c${hueColour(index)}}` }),
         )
         break
       case 'typewriter':
-        cueEvents.push(...wordEvents(cue, { width, height, fontSize: size, margin, marginBottom }))
+        cueEvents.push(...wordEvents(cue, { bidi, width, height, fontSize: size, margin, marginBottom }))
         break
       default:
         line(shown)
