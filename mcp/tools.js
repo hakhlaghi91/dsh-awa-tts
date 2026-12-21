@@ -198,7 +198,7 @@ export const tools = [
     name: 'subtitles_ass',
     title: 'Style subtitles as ASS',
     description:
-      'Turn SRT (or a project subtitle file) into styled ASS with a caption animation: classic, highlight, words, karaoke, bounce, zoom, rainbow, typewriter, pop, fade, slide, shake or box.',
+      'Turn SRT (or a project subtitle file) into styled ASS with a caption animation: classic, highlight, words, karaoke, bounce, zoom, rainbow, typewriter, pop, fade, slide, shake, box, flash or subtle. Supports exact font size, padding, row height, box colour/opacity and cue length limits; the highlight style follows STT word timings.',
     inputSchema: {
       type: 'object',
       properties: {
