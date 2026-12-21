@@ -1159,6 +1159,19 @@ export function videoRoutes({ videoStore }) {
       },
     },
     {
+      method: 'GET',
+      // The captions in logical order, for players that apply bidi themselves.
+      path: /^\/api\/video\/projects\/([^/]+)\/subtitles-logical$/,
+      handler: async ({ params }) => {
+        const project = videoStore.require(params[0])
+        const file = join(videoStore.dir(project.id), 'media', 'subtitles.logical.ass')
+        if (!existsSync(file)) {
+          throw new AwaError('NOT_FOUND', 'No logical ASS yet: apply a caption style first.')
+        }
+        return { ok: true, ass: await readFile(file, 'utf8') }
+      },
+    },
+    {
       method: 'POST',
       // Re-style existing subtitles: SRT in, ASS out, optionally saved.
       path: /^\/api\/subtitles\/ass$/,
@@ -1204,7 +1217,22 @@ export function videoRoutes({ videoStore }) {
             body.backgroundOpacity === undefined ? undefined : Number(body.backgroundOpacity),
         })
         if (project) {
-          await writeFile(join(videoStore.dir(project.id), 'media', 'subtitles.ass'), ass, 'utf8')
+          const media = join(videoStore.dir(project.id), 'media')
+          await writeFile(join(media, 'subtitles.ass'), ass, 'utf8')
+          // The same captions in logical order: what a player with bidi wants.
+          const other = buildAss(cues, {
+            style,
+            width: Number(body.width) || 1080,
+            height: Number(body.height) || 1920,
+            fontScale: Number(body.fontScale) || undefined,
+            fontSize: Number(body.fontSize) || 0,
+            padding: body.padding === undefined ? undefined : Number(body.padding),
+            background: typeof body.background === 'string' ? body.background : undefined,
+            backgroundOpacity:
+              body.backgroundOpacity === undefined ? undefined : Number(body.backgroundOpacity),
+            bidi: 'logical',
+          })
+          await writeFile(join(media, 'subtitles.logical.ass'), other, 'utf8')
           project.media.captionStyle = style
           await videoStore.save(project)
         }
