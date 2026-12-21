@@ -271,6 +271,63 @@ describe('caption styles', () => {
     assert.equal(plain.split(',')[17], '1')
   })
 
+  it('draws one uniform sentence background behind word-by-word captions', () => {
+    const text = 'من هوش مصنوعی هستم و می‌خوام به شما جوک بگم'
+    const tokens = text.split(/\s+/)
+    const cue = {
+      start: 0,
+      end: tokens.length * 0.5,
+      text,
+      words: tokens.map((t, i) => ({ start: i * 0.5, end: (i + 1) * 0.5, text: t })),
+    }
+    for (const style of ['highlight', 'pop', 'flash', 'subtle', 'bounce', 'zoom', 'rainbow', 'words', 'karaoke', 'typewriter']) {
+      const ass = buildAss([cue], {
+        style,
+        width: 480,
+        height: 854,
+        fontSize: 40,
+        background: '#000000',
+        backgroundOpacity: 0.6,
+        bidi: 'logical',
+      })
+      const lines = ass.split('\n')
+      const dialogues = lines.filter((line) => line.startsWith('Dialogue'))
+      const boxes = dialogues.filter((line) => line.includes('\\p1'))
+      // one rectangle for the whole sentence, not one per word
+      assert.equal(boxes.length, 1, style)
+      assert.equal(dialogues[0], boxes[0], `${style}: background is drawn first`)
+      assert.match(boxes[0], /\\1c&H000000&\\1a&H66&/, style)
+      // every word event uses the plain style (BorderStyle 1, no outline)
+      for (const line of dialogues) {
+        if (line === boxes[0]) continue
+        assert.equal(line.split(',')[3], 'Plain', style)
+      }
+      const plain = lines.find((line) => line.startsWith('Style: Plain'))
+      const fields = plain.split(',')
+      assert.equal(fields[15], '1', style)
+      assert.equal(fields[16], '0', style)
+      // the rectangle covers every positioned word and all wrapped rows
+      const rect = /\\pos\((\d+),(\d+)\)\\p1.*?m 0 0 l (\d+) 0 l (\d+) (\d+)/.exec(boxes[0])
+      const [x, y, w, h] = [Number(rect[1]), Number(rect[2]), Number(rect[3]), Number(rect[5])]
+      assert.ok(w > 0 && h > 0, style)
+      const wordLines = dialogues.filter((line) => line !== boxes[0])
+      assert.ok(wordLines.length > 0, style)
+      for (const line of wordLines) {
+        const [, wx, wy] = /\\pos\((\d+),(\d+)\)/.exec(line)
+        assert.ok(Number(wx) >= x && Number(wx) <= x + w, `${style}: x ${wx} inside ${x}..${x + w}`)
+        assert.ok(Number(wy) >= y && Number(wy) <= y + h, `${style}: y ${wy} inside ${y}..${y + h}`)
+      }
+      // this text wraps, so the one rectangle spans more than one row
+      assert.ok(h > 40 * 1.35, `${style}: box spans the wrapped rows`)
+    }
+    const red = buildAss([cue], { style: 'highlight', background: '#FF0000', backgroundOpacity: 0.5, width: 480, height: 854, fontSize: 40 })
+    assert.match(red, /\\p1[^}]*\\1c&H0000FF&\\1a&H80&/)
+    // without a background nothing extra is drawn
+    const plain = buildAss([cue], { style: 'highlight', width: 480, height: 854, fontSize: 40 })
+    assert.doesNotMatch(plain, /\\p1/)
+    assert.doesNotMatch(plain, /^Style: Plain/m)
+  })
+
   it('estimates word timings when the engine gave none', () => {
     const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'words' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))

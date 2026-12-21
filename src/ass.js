@@ -355,7 +355,7 @@ const wordPositions = (words, { width, height, fontSize, margin, marginBottom, f
  */
 const positionedWordEvents = (
   cue,
-  { width, height, fontSize, margin, marginBottom, font = 'Vazirmatn', lineHeight = 1.35, config = POSITIONED_WORD_STYLES.highlight },
+  { width, height, fontSize, margin, marginBottom, font = 'Vazirmatn', lineHeight = 1.35, config = POSITIONED_WORD_STYLES.highlight, style = 'Default' },
 ) => {
   const words = wordsFor(cue)
   if (!words.length) return []
@@ -363,7 +363,7 @@ const positionedWordEvents = (
   for (const { word, x, y, index } of wordPositions(words, { width, height, fontSize, margin, marginBottom, font, lineHeight })) {
     const text = escapeText(word.text)
     const at = (from, to, tags) =>
-      events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},Default,,0,0,0,,{\\an5\\pos(${x},${y})${tags}}${text}`)
+      events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},${style},,0,0,0,,{\\an5\\pos(${x},${y})${tags}}${text}`)
     const start = Math.max(cue.start, word.start)
     const finish = Math.min(cue.end, word.end)
     if (config.rainbow) {
@@ -386,10 +386,39 @@ const positionedWordEvents = (
   return events
 }
 
+/**
+ * One rectangle around every row of a sentence. Word-by-word captions draw
+ * each word as its own event; giving each of those events a semi-transparent
+ * box makes overlapping boxes stack and show darker stripes. A single box
+ * behind the whole sentence keeps one uniform colour.
+ */
+const sentenceBox = (cue, { width, height, fontSize, margin, marginBottom, font = 'Vazirmatn', lineHeight = 1.35 }) => {
+  const words = wordsFor(cue)
+  if (!words.length) return null
+  const { rows } = layoutRows(words, { width, fontSize, margin, font })
+  if (!rows.length) return null
+  const gap = rowPitch(fontSize, lineHeight)
+  const outline = Math.max(6, Math.round(fontSize * 0.18))
+  const widest = Math.max(...rows.map((row) => row.width))
+  const centre = width / 2
+  const x = Math.max(0, Math.floor(centre - widest / 2 - outline))
+  const right = Math.min(width, Math.ceil(centre + widest / 2 + outline))
+  const topY = Math.round(height - marginBottom - (rows.length - 1) * gap)
+  const bottomY = Math.round(height - marginBottom)
+  const y = Math.max(0, Math.floor(topY - (fontSize / 2 + outline)))
+  const bottom = Math.min(height, Math.ceil(bottomY + (fontSize / 2 + outline)))
+  if (right <= x || bottom <= y) return null
+  return { x, y, width: right - x, height: bottom - y }
+}
+
+/** A filled ASS vector rectangle; `colour` is &HAABBGGRR from toAssColour. */
+const sentenceBackgroundEvent = (start, end, box, colour) =>
+  `Dialogue: 0,${start},${end},Plain,,0,0,0,,{\\an7\\pos(${box.x},${box.y})\\p1\\bord0\\shad0\\1c&H${colour.slice(4, 10)}&\\1a&H${colour.slice(2, 4)}&}m 0 0 l ${box.width} 0 l ${box.width} ${box.height} 0 ${box.height}{\\p0}`
+
 /** Typewriter: each word reveals the text spoken so far, re-centred as it grows. */
 const typewriterEvents = (
   cue,
-  { width, height, fontSize, margin, marginBottom, font = 'Vazirmatn', lineHeight = 1.35 },
+  { width, height, fontSize, margin, marginBottom, font = 'Vazirmatn', lineHeight = 1.35, style = 'Default' },
 ) => {
   const words = wordsFor(cue)
   if (!words.length) return []
@@ -404,7 +433,7 @@ const typewriterEvents = (
     rows.forEach((current, rowIndex) => {
       const y = Math.round(height - marginBottom - (rows.length - 1 - rowIndex) * gap)
       const body = current.items.map(({ word: item }) => escapeText(item.text)).join(' ')
-      events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},Default,,0,0,0,,{\\an2\\pos(${Math.round(width / 2)},${y})}${body}`)
+      events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},${style},,0,0,0,,{\\an2\\pos(${Math.round(width / 2)},${y})}${body}`)
     })
   })
   return events
@@ -491,6 +520,10 @@ export function buildAss(
   // shadow on would paint the box twice and make the chosen opacity stronger.
   const shadow = hasBackground ? 0 : 1
   const margin = Math.min(Math.round(width / 3), Math.max(0, Math.round(padding)))
+  // Word-positioned captions (and the logical typewriter) paint one uniform
+  // rectangle for the whole sentence instead of a box around every event.
+  // Their text events then use a plain style with no box of their own.
+  const styledBackground = bidi === 'logical' && hasBackground && (Boolean(POSITIONED_WORD_STYLES[named]) || named === 'typewriter')
 
   const header = [
     '[Script Info]',
@@ -505,6 +538,9 @@ export function buildAss(
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     `Style: Default,${font},${size},${colours.primary},${colours.secondary},${outlineColour},${backColour},0,0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},2,${margin},${margin},${marginBottom},1`,
+    ...(styledBackground
+      ? [`Style: Plain,${font},${size},${colours.primary},${colours.secondary},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,${margin},${margin},${marginBottom},1`]
+      : []),
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -540,12 +576,19 @@ export function buildAss(
     const manual = bidi === 'logical' ? manualRows(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight }) : null
     const centre = Math.round(width / 2)
     const bottom = Math.round(height - marginBottom)
+    const backgroundForSentence = () => {
+      if (!styledBackground) return
+      const box = sentenceBox(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight })
+      if (box) cueEvents.push(sentenceBackgroundEvent(start, end, box, boxColour))
+    }
     if (positionedConfig) {
+      backgroundForSentence()
       cueEvents.push(
-        ...positionedWordEvents(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight, config: positionedConfig }),
+        ...positionedWordEvents(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight, config: positionedConfig, style: styledBackground ? 'Plain' : 'Default' }),
       )
     } else if (named === 'typewriter' && bidi === 'logical') {
-      cueEvents.push(...typewriterEvents(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight }))
+      backgroundForSentence()
+      cueEvents.push(...typewriterEvents(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight, style: styledBackground ? 'Plain' : 'Default' }))
     } else switch (named) {
       case 'pop':
         cueEvents.push(
