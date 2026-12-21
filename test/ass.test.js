@@ -27,17 +27,12 @@ describe('caption styles', () => {
     }
   })
 
-  it('highlight pins every word event to the same anchor', () => {
+  it('highlight is one karaoke event per cue', () => {
     const ass = buildAss(CUES, { style: 'highlight' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
-    assert.equal(lines.length, 2) // one event per word
-    for (const line of lines) assert.match(line, /\\an2\\pos\(\d+,\d+\)/)
-    // the anchor is identical, so nothing can shift between events
-    const anchors = new Set(lines.map((line) => /\\pos\((\d+),(\d+)\)/.exec(line)[0]))
-    assert.equal(anchors.size, 1)
-    // display order is reversed: the first spoken word is drawn last
-    assert.match(lines[0], /\\1c&H0000FFFF}سلام/)
-    assert.match(lines[1], /\\1c&H0000FFFF}دنیا/)
+    assert.equal(lines.length, 1)
+    assert.match(lines[0], /\\k\d+}سلام/)
+    assert.match(lines[0], /\\k\d+}دنیا/)
   })
 
   it('keeps RTL lines in logical order', () => {
@@ -104,12 +99,10 @@ describe('caption styles', () => {
   it('estimates word timings when the engine gave none', () => {
     const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'words' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
-    assert.equal(lines.length, 3)
-    // every event keeps the whole line; only the spoken words are visible
-    const plain = (line) => line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim()
-    for (const line of lines) assert.equal(plain(line), 'بدون زمان کلمه')
-    assert.equal((lines[0].match(/\\alpha&H8C&/g) ?? []).length, 2)
-    assert.equal((lines[2].match(/\\alpha&H8C&/g) ?? []).length, 0)
+    assert.equal(lines.length, 1)
+    const tags = [...lines[0].matchAll(/\\k(\d+)}/g)].map((match) => Number(match[1]))
+    assert.equal(tags.length, 3)
+    assert.ok(tags.every((tag) => tag > 0))
   })
 
   it('escapes braces so ASS tags cannot be injected from the text', () => {

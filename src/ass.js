@@ -385,50 +385,13 @@ export function buildAss(
         )
         break
       case 'highlight':
-        cueEvents.push(
-          ...(rtl
-            ? wordEvents(cue, {
-                width,
-                height,
-                fontSize: size,
-                margin,
-                marginBottom,
-                showAll: true,
-                decorate: wordState(),
-              })
-            : lineOnly(karaokeBody(cue) ?? text)),
-        )
+        line(karaokeBody(cue) ?? text)
         break
       case 'words':
-        cueEvents.push(
-          ...(rtl
-            ? wordEvents(cue, {
-                width,
-                height,
-                fontSize: size,
-                margin,
-                marginBottom,
-                showAll: true,
-                decorate: (_word, index, _current, currentIndex) =>
-                  index <= currentIndex ? '' : '{\\alpha&H8C&}',
-              })
-            : lineOnly(karaokeBody(cue) ?? text)),
-        )
+        line(karaokeBody(cue) ?? text)
         break
       case 'karaoke':
-        cueEvents.push(
-          ...(rtl
-            ? wordEvents(cue, {
-                width,
-                height,
-                fontSize: size,
-                margin,
-                marginBottom,
-                showAll: true,
-                decorate: wordState({ dimUpcoming: true }),
-              })
-            : lineOnly(karaokeBody(cue, 'kf') ?? text)),
-        )
+        line(karaokeBody(cue, 'kf') ?? text)
         break
       case 'bounce':
         cueEvents.push(
