@@ -63,7 +63,7 @@ export const visualOrder = (text) => {
  * the last spoken words, so the wrapped rows are reversed to put the start of
  * the sentence on the top row.
  */
-export const breakVisualLines = (text, { width, fontSize, reverse = true, margin = 40 }) => {
+export const breakVisualLines = (text, { width, fontSize, reverse = false, margin = 40 }) => {
   const words = String(text).split(/\s+/).filter(Boolean)
   if (words.length <= 1) return text
   const perChar = Math.max(0.3, fontSize * 0.64)
@@ -229,7 +229,7 @@ const wordEvents = (
     const pieces = visible.map(
       (i) => `${decorate(words[i], i, i === index, index)}${escapeText(words[i].text)}`,
     )
-    const joined = (rtl ? pieces.reverse() : pieces).join(' ')
+    const joined = pieces.join(' ')
     // Word events must wrap too, or a long line runs past the margins.
     const text = rtl
       ? breakVisualLines(joined, { width, fontSize, reverse: true, margin })
@@ -255,7 +255,7 @@ export function buildAss(
     font = 'Vazirmatn',
     fontScale = 0.055,
     fontSize = 0,
-    bidi = 'visual',
+    bidi = 'logical',
     padding = 40,
     background = '',
     backgroundOpacity = 0.6,
@@ -325,7 +325,7 @@ export function buildAss(
     // Wrap here (WrapStyle 2): in visual order the rows are reversed so the
     // sentence starts on the top row; in logical order the player keeps them.
     const shown = rtl
-      ? breakVisualLines(rawShown, { width, fontSize: size, reverse: bidi === 'visual', margin })
+      ? breakVisualLines(rawShown, { width, fontSize: size, margin })
       : rawShown
 
     switch (named) {

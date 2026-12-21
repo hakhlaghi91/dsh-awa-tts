@@ -1210,7 +1210,7 @@ export function videoRoutes({ videoStore }) {
           height: Number(body.height) || 1920,
           fontScale: Number(body.fontScale) || undefined,
           fontSize: Number(body.fontSize) || 0,
-          bidi: body.bidi === 'logical' ? 'logical' : 'visual',
+          bidi: 'logical',
           padding: body.padding === undefined ? undefined : Number(body.padding),
           background: typeof body.background === 'string' ? body.background : undefined,
           backgroundOpacity:

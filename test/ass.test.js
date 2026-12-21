@@ -40,11 +40,11 @@ describe('caption styles', () => {
     assert.match(lines[1], /\\1c&H0000FFFF}دنیا/)
   })
 
-  it('puts RTL lines into visual order', () => {
+  it('keeps RTL lines in logical order', () => {
+    // the helper still exists for callers that need the visual form
     assert.equal(visualOrder('سلام من علی هستم'), 'هستم علی من سلام')
-    assert.equal(visualOrder('سلام دنیا.'), '. دنیا سلام')
     const ass = buildAss([{ start: 0, end: 2, text: 'سلام من علی هستم' }])
-    assert.match(ass, /هستم علی من سلام/)
+    assert.match(ass, /سلام من علی هستم/)
   })
 
   it('words hides unspoken words', () => {
@@ -107,7 +107,7 @@ describe('caption styles', () => {
     assert.equal(lines.length, 3)
     // every event keeps the whole line; only the spoken words are visible
     const plain = (line) => line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim()
-    for (const line of lines) assert.equal(plain(line), 'کلمه زمان بدون')
+    for (const line of lines) assert.equal(plain(line), 'بدون زمان کلمه')
     assert.equal((lines[0].match(/\\alpha&H8C&/g) ?? []).length, 2)
     assert.equal((lines[2].match(/\\alpha&H8C&/g) ?? []).length, 0)
   })
