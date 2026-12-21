@@ -261,8 +261,10 @@ const positionedWordEvents = (
 ) => {
   const words = wordsFor(cue)
   if (!words.length) return []
-  const space = fontSize * 0.3
-  const estimate = (text) => [...String(text)].length * fontSize * 0.5
+  // Vazirmatn averages about a third of the font size per character
+  // (measured by rendering a word and counting its pixels).
+  const space = fontSize * 0.22
+  const estimate = (text) => [...String(text)].length * fontSize * 0.34
   const usable = Math.max(80, width - 2 * margin)
   const rows = []
   let row = []
