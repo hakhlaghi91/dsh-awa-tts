@@ -23,7 +23,7 @@ import { AwaError } from './errors.js'
 import { extractSubtitles } from './youtube.js'
 import { HardwareEncoderClient } from './hwEncoder.js'
 import { cuesToSrt, extractWav, resegment, STT_ENGINES, sttEngines, transcribeWav } from './asr.js'
-import { buildAss, CAPTION_STYLES } from './ass.js'
+import { buildAss, CAPTION_STYLES, LAYOUT_LIMITS } from './ass.js'
 import { parseSrt } from './srt.js'
 
 const exec = promisify(execFile)
@@ -1195,6 +1195,11 @@ export function videoRoutes({ videoStore }) {
             end: (Number(row.start_us ?? 0) + Number(row.duration_us ?? 0)) / 1e6,
             text: String(row.label),
           }))
+        }
+        if (cues?.length && body.maxSeconds === undefined && body.maxChars === undefined) {
+          // Cut like Concat does for this style, unless the caller asked.
+          const limits = LAYOUT_LIMITS[body.style] ?? LAYOUT_LIMITS.highlight
+          if (limits) cues = resegment(cues, limits)
         }
         if (!cues?.length) {
           throw new AwaError(

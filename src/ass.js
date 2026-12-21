@@ -35,6 +35,17 @@ const MOTIONS = {
   fade: '',
 }
 
+// Concat's own cutting limits per caption style (chars per line, seconds).
+export const LAYOUT_LIMITS = {
+  classic: { maxChars: 32, maxSeconds: 3 },
+  highlight: { maxChars: 28, maxSeconds: 3 },
+  karaoke: { maxChars: 32, maxSeconds: 4 },
+  pop: { maxChars: 24, maxSeconds: 2.5 },
+  flash: { maxChars: 16, maxSeconds: 1 },
+  subtle: { maxChars: 38, maxSeconds: 6 },
+  box: { maxChars: 28, maxSeconds: 3 },
+}
+
 const WHITE = '&H00FFFFFF'
 const YELLOW = '&H0000FFFF'
 const TRANSPARENT = '&HFF000000'
