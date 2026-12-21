@@ -251,6 +251,59 @@ const wordEvents = (
 }
 
 /**
+ * One Dialogue per word per state, each containing a SINGLE word. A bidi
+ * player has nothing to reorder inside a one word run, so the sentence keeps
+ * its order while the highlight moves from word to word.
+ */
+const positionedWordEvents = (
+  cue,
+  { width, height, fontSize, margin, marginBottom, colour = YELLOW, dimUpcoming = true },
+) => {
+  const words = wordsFor(cue)
+  if (!words.length) return []
+  const space = fontSize * 0.3
+  const estimate = (text) => [...String(text)].length * fontSize * 0.5
+  const usable = Math.max(80, width - 2 * margin)
+  const rows = []
+  let row = []
+  let rowWidth = 0
+  for (const word of words) {
+    const size = estimate(word.text)
+    if (row.length && rowWidth + space + size > usable) {
+      rows.push({ items: row, width: rowWidth })
+      row = []
+      rowWidth = 0
+    }
+    rowWidth += (row.length ? space : 0) + size
+    row.push({ word, size })
+  }
+  if (row.length) rows.push({ items: row, width: rowWidth })
+
+  const lineHeight = Math.round(fontSize * 1.35)
+  const events = []
+  rows.forEach((current, rowIndex) => {
+    // row 1 is the start of the sentence: the top row
+    const y = Math.round(height - marginBottom - (rows.length - 1 - rowIndex) * lineHeight)
+    let right = width / 2 + current.width / 2
+    for (const { word, size } of current.items) {
+      const x = Math.round(right - size / 2)
+      const text = escapeText(word.text)
+      const at = (from, to, tags) =>
+        events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},Default,,0,0,0,,{\\an5\\pos(${x},${y})${tags}}${text}`)
+      const start = Math.max(cue.start, word.start)
+      const finish = Math.min(cue.end, word.end)
+      if (start > cue.start) {
+        at(cue.start, start, `\\1c${WHITE}${dimUpcoming ? '\\alpha&H8C&' : ''}`)
+      }
+      if (finish > start) at(start, finish, `\\1c${colour}`)
+      if (cue.end > finish) at(finish, cue.end, `\\1c${WHITE}`)
+      right -= size + space
+    }
+  })
+  return events
+}
+
+/**
  * Build a complete ASS document.
  *
  * @param {Array<{start: number, end: number, text: string, words?: Array}>} cues
@@ -398,7 +451,11 @@ export function buildAss(
         )
         break
       case 'highlight':
-        if (bidi === 'visual') {
+        if (bidi === 'logical') {
+          cueEvents.push(
+            ...positionedWordEvents(cue, { width, height, fontSize: size, margin, marginBottom }),
+          )
+        } else {
           cueEvents.push(
             ...wordEvents(cue, {
               width,
@@ -410,9 +467,6 @@ export function buildAss(
               decorate: wordState(),
             }),
           )
-        } else {
-          // line level: keeps one bidi run so the player's order stays correct
-          line(`{\\fad(180,120)\\t(0,160,\\fscx118\\fscy118)\\t(160,340,\\fscx100\\fscy100)}${shown}`)
         }
         break
       case 'words':

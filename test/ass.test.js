@@ -27,12 +27,18 @@ describe('caption styles', () => {
     }
   })
 
-  it('highlight animates the line without splitting it', () => {
+  it('highlight draws one word per event so a bidi player cannot reorder it', () => {
     const ass = buildAss(CUES, { style: 'highlight' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
-    assert.equal(lines.length, 1)
-    assert.match(lines[0], /\\fad\(180,120\)/)
-    assert.doesNotMatch(lines[0], /\\k\d+/) // no per word tag
+    assert.ok(lines.length > 1)
+    // each event holds exactly one word: nothing for the player to reorder
+    for (const line of lines) {
+      const words = line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim().split(/\s+/).filter(Boolean)
+      assert.equal(words.length, 1)
+    }
+    // and the positions decrease: right to left
+    const xs = [...new Set(lines.map((line) => Number(/pos\((\d+),/.exec(line)[1])))]
+    assert.ok(xs[0] > xs[1])
   })
 
   it('keeps RTL lines in logical order', () => {
