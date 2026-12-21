@@ -52,9 +52,16 @@ describe('caption styles', () => {
     assert.match(ass, /&H00FFFFFF,&HFF000000/)
   })
 
-  it('pop animates the whole line', () => {
+  it('pop highlights the spoken word in green and pops it', () => {
     const ass = buildAss(CUES, { style: 'pop' })
-    assert.match(ass, /\\t\(0,140,\\fscx100/)
+    assert.match(ass, /\\1c&H006BE236/)
+    assert.match(ass, /\\t\(0,100,\\fscx118/)
+  })
+
+  it('flash bounces and subtle dims the rest', () => {
+    assert.match(buildAss(CUES, { style: 'flash' }), /\\fscy130/)
+    const subtle = buildAss(CUES, { style: 'subtle' })
+    assert.match(subtle, /\\alpha&H8C&/)
   })
 
   it('bounce and zoom animate each word around its own time', () => {

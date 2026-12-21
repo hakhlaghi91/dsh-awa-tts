@@ -23,6 +23,16 @@ export const CAPTION_STYLES = {
   slide: { label: 'سرخوردن', description: 'خط از پایین بالا می‌آید' },
   shake: { label: 'لرزش', description: 'خط کمی می‌لرزد' },
   box: { label: 'جعبه', description: 'پس‌زمینهٔ رنگی پشت متن' },
+  flash: { label: 'فلش', description: 'کلمهٔ جاری با پرش کوتاه روشن می‌شود' },
+  subtle: { label: 'ملایم', description: 'کلمات غیرجاری کم‌رنگ‌تر می‌مانند' },
+}
+
+// The motions Concat knows (concat-doc/src/model/look.rs).
+const MOTIONS = {
+  pop: '\\t(0,100,\\fscx118\\fscy118)\\t(100,240,\\fscx100\\fscy100)',
+  bounce: '\\t(0,90,\\fscy130)\\t(90,180,\\fscy90)\\t(180,260,\\fscy100)',
+  rise: '',
+  fade: '',
 }
 
 const WHITE = '&H00FFFFFF'
@@ -320,7 +330,43 @@ export function buildAss(
 
     switch (named) {
       case 'pop':
-        line(`{\\fscx60\\fscy60\\alpha&H80&\\t(0,140,\\fscx100\\fscy100\\alpha&H00&)}${shown}`)
+        cueEvents.push(
+          ...wordEvents(cue, {
+            width,
+            height,
+            fontSize: size,
+            margin,
+            marginBottom,
+            showAll: true,
+            decorate: wordState({ colour: '&H006BE236', motion: MOTIONS.pop }),
+          }),
+        )
+        break
+      case 'flash':
+        cueEvents.push(
+          ...wordEvents(cue, {
+            width,
+            height,
+            fontSize: size,
+            margin,
+            marginBottom,
+            showAll: true,
+            decorate: wordState({ colour: YELLOW, motion: MOTIONS.bounce }),
+          }),
+        )
+        break
+      case 'subtle':
+        cueEvents.push(
+          ...wordEvents(cue, {
+            width,
+            height,
+            fontSize: size,
+            margin,
+            marginBottom,
+            showAll: true,
+            decorate: wordState({ colour: WHITE, dimUpcoming: true }),
+          }),
+        )
         break
       case 'fade':
         line(`{\\fad(250,150)}${shown}`)
@@ -336,7 +382,9 @@ export function buildAss(
         )
         break
       case 'box':
-        line(`{\\fad(120,120)}${shown}`)
+        line(
+          `{\\an2\\fad(200,0)\\move(${Math.round(width / 2)},${marginBottom + 40},${Math.round(width / 2)},${marginBottom},0,220)}${shown}`,
+        )
         break
       case 'highlight':
         cueEvents.push(
