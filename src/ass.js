@@ -215,6 +215,48 @@ const wordEvents = (
 }
 
 /**
+ * RTL karaoke as a single event: every word gets its own \pos, laid out from
+ * the right edge, so the layout is fixed for the whole cue and the \k clock
+ * follows the speech (the words are in logical order).
+ */
+const rtlKaraokeEvent = (cue, { width, height, fontSize, margin, marginBottom, fill = 'k' }) => {
+  const words = wordsFor(cue)
+  if (!words.length) return null
+  const space = fontSize * 0.35
+  const estimate = (text) => [...text].length * fontSize * 0.54
+  const usable = Math.max(80, width - 2 * margin)
+  const rows = []
+  let row = []
+  let rowWidth = 0
+  for (const word of words) {
+    const size = estimate(word.text)
+    if (row.length && rowWidth + space + size > usable) {
+      rows.push({ words: row, width: rowWidth })
+      row = []
+      rowWidth = 0
+    }
+    rowWidth += (row.length ? space : 0) + size
+    row.push({ word, size })
+  }
+  if (row.length) rows.push({ words: row, width: rowWidth })
+
+  const lineHeight = Math.round(fontSize * 1.4)
+  const parts = []
+  rows.forEach((current, rowIndex) => {
+    const y = Math.round(height - marginBottom - (rows.length - 1 - rowIndex) * lineHeight)
+    let right = width / 2 + current.width / 2
+    for (const { word, size } of current.words) {
+      const centre = Math.round(right - size / 2)
+      const next = words[words.indexOf(word) + 1]
+      const duration = Math.max(1, Math.round(((next?.start ?? cue.end) - word.start) * 100))
+      parts.push(`{\\pos(${centre},${y})\\${fill}${duration}}${escapeText(word.text)}`)
+      right -= size + space
+    }
+  })
+  return parts.join('')
+}
+
+/**
  * Build a complete ASS document.
  *
  * @param {Array<{start: number, end: number, text: string, words?: Array}>} cues
@@ -323,49 +365,24 @@ export function buildAss(
         events.push(line(`{\\fad(120,120)}${shown}`))
         break
       case 'highlight':
-        cueEvents.push(
-          ...(rtl
-            ? wordEvents(cue, {
-                width,
-                height,
-                fontSize: size,
-                margin,
-                marginBottom,
-                showAll: true,
-                decorate: (_word, _index, current) => (current ? `{\\1c${YELLOW}}` : `{\\1c${WHITE}}`),
-              })
-            : [line(karaokeBody(cue) ?? text)]),
+        line(
+          rtlKaraokeEvent(cue, { width, height, fontSize: size, margin, marginBottom }) ??
+            karaokeBody(cue) ??
+            text,
         )
         break
       case 'words':
-        cueEvents.push(
-          ...(rtl
-            ? wordEvents(cue, {
-                width,
-                height,
-                fontSize: size,
-                margin,
-                marginBottom,
-                showAll: true,
-                decorate: (_word, index, _current, currentIndex) =>
-                  index <= currentIndex ? '' : '{\\alpha&HFF&}',
-              })
-            : [line(karaokeBody(cue) ?? text)]),
+        line(
+          rtlKaraokeEvent(cue, { width, height, fontSize: size, margin, marginBottom }) ??
+            karaokeBody(cue) ??
+            text,
         )
         break
       case 'karaoke':
-        cueEvents.push(
-          ...(rtl
-            ? wordEvents(cue, {
-                width,
-                height,
-                fontSize: size,
-                margin,
-                marginBottom,
-                showAll: true,
-                decorate: (_word, _index, current) => (current ? `{\\1c${YELLOW}}` : `{\\1c${WHITE}}`),
-              })
-            : [line(karaokeBody(cue, 'kf') ?? text)]),
+        line(
+          rtlKaraokeEvent(cue, { width, height, fontSize: size, margin, marginBottom, fill: 'kf' }) ??
+            karaokeBody(cue, 'kf') ??
+            text,
         )
         break
       case 'bounce':
