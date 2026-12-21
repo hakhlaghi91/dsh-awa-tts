@@ -267,7 +267,7 @@ export function buildAss(
   const marginBottom = Math.round(height * 0.06)
 
   const colours =
-    named === 'highlight' || named === 'karaoke' || named === 'bounce' || named === 'zoom'
+    named === 'karaoke' || named === 'bounce' || named === 'zoom'
       ? { primary: YELLOW, secondary: WHITE }
       : named === 'words' || named === 'typewriter'
         ? { primary: WHITE, secondary: TRANSPARENT }
