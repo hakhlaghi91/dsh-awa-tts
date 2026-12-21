@@ -306,6 +306,11 @@ export function buildAss(
     const line = (body, from = start, to = end) => {
       cueEvents.push(`Dialogue: 0,${from},${to},Default,,0,0,0,,${body}`)
     }
+    // For the `...spread ? ... : ...` branches that need a list.
+    const lineOnly = (body) => {
+      line(body)
+      return []
+    }
     const rawShown = display(escapeText(cue.text), bidi)
     // Wrap here (WrapStyle 2): in visual order the rows are reversed so the
     // sentence starts on the top row; in logical order the player keeps them.
@@ -315,27 +320,23 @@ export function buildAss(
 
     switch (named) {
       case 'pop':
-        events.push(line(`{\\fscx60\\fscy60\\alpha&H80&\\t(0,140,\\fscx100\\fscy100\\alpha&H00&)}${shown}`))
+        line(`{\\fscx60\\fscy60\\alpha&H80&\\t(0,140,\\fscx100\\fscy100\\alpha&H00&)}${shown}`)
         break
       case 'fade':
-        events.push(line(`{\\fad(250,150)}${shown}`))
+        line(`{\\fad(250,150)}${shown}`)
         break
       case 'slide':
-        events.push(
-          line(
-            `{\\an2\\fad(200,0)\\move(${Math.round(width / 2)},${marginBottom + 60},${Math.round(width / 2)},${marginBottom},0,220)}${shown}`,
-          ),
+        line(
+          `{\\an2\\fad(200,0)\\move(${Math.round(width / 2)},${marginBottom + 60},${Math.round(width / 2)},${marginBottom},0,220)}${shown}`,
         )
         break
       case 'shake':
-        events.push(
-          line(
-            `{\\fad(80,0)\\t(0,60,\\frz2)\\t(60,120,\\frz-2)\\t(120,180,\\frz2)\\t(180,240,\\frz-2)\\t(240,320,\\frz0)}${shown}`,
-          ),
+        line(
+          `{\\fad(80,0)\\t(0,60,\\frz2)\\t(60,120,\\frz-2)\\t(120,180,\\frz2)\\t(180,240,\\frz-2)\\t(240,320,\\frz0)}${shown}`,
         )
         break
       case 'box':
-        events.push(line(`{\\fad(120,120)}${shown}`))
+        line(`{\\fad(120,120)}${shown}`)
         break
       case 'highlight':
         cueEvents.push(
@@ -349,7 +350,7 @@ export function buildAss(
                 showAll: true,
                 decorate: wordState(),
               })
-            : [line(karaokeBody(cue) ?? text)]),
+            : lineOnly(karaokeBody(cue) ?? text)),
         )
         break
       case 'words':
@@ -365,7 +366,7 @@ export function buildAss(
                 decorate: (_word, index, _current, currentIndex) =>
                   index <= currentIndex ? '' : '{\\alpha&H8C&}',
               })
-            : [line(karaokeBody(cue) ?? text)]),
+            : lineOnly(karaokeBody(cue) ?? text)),
         )
         break
       case 'karaoke':
@@ -380,7 +381,7 @@ export function buildAss(
                 showAll: true,
                 decorate: wordState({ dimUpcoming: true }),
               })
-            : [line(karaokeBody(cue, 'kf') ?? text)]),
+            : lineOnly(karaokeBody(cue, 'kf') ?? text)),
         )
         break
       case 'bounce':
@@ -413,13 +414,18 @@ export function buildAss(
         line(shown)
     }
     const rows = (text) => (text.match(/\\N/g) ?? []).length + 1
-    const tallest = Math.max(1, ...cueEvents.map((event) => rows(event.split(',,').slice(-1)[0])))
     for (const event of cueEvents) {
       const head = event.slice(0, event.lastIndexOf(',,') + 2)
       const body = event.slice(event.lastIndexOf(',,') + 2)
-      const pad = tallest - rows(body)
-      events.push(head + '\\N'.repeat(pad) + body)
+      events.push({ head, body, rows: rows(body) })
     }
   }
-  return `${[...header, ...events].join('\n')}\n`
+  // One height for the whole file: the block never moves, not even between cues.
+  const tallest = Math.max(1, ...events.map((event) => event.rows ?? 1))
+  const lines = events.map((event) =>
+    typeof event === 'string'
+      ? event
+      : `${event.head}${'\\N'.repeat(tallest - event.rows)}${event.body}`,
+  )
+  return `${[...header, ...lines].join('\n')}\n`
 }
