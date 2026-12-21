@@ -68,19 +68,21 @@ describe('caption styles', () => {
     assert.ok(Math.abs(placed.get(order.at(-1)).x - 236) <= 2)
   })
 
-  it('lays LTR highlight words left to right', () => {
+  it('lays LTR words left to right in every word-by-word style', () => {
     const text = 'hello brave new world'
     const words = text
       .split(' ')
       .map((t, i) => ({ start: i * 0.5, end: (i + 1) * 0.5, text: t }))
-    const ass = buildAss([{ start: 0, end: 2, text, words }], { style: 'highlight', fontSize: 59 })
-    const xOf = (word) => {
-      const line = ass.split('\n').find((l) => l.endsWith(`}${word}`))
-      return Number(/pos\((\d+),/.exec(line)[1])
+    for (const style of ['highlight', 'pop', 'flash', 'subtle', 'bounce', 'zoom', 'rainbow', 'words', 'karaoke']) {
+      const ass = buildAss([{ start: 0, end: 2, text, words }], { style, fontSize: 59 })
+      const xOf = (word) => {
+        const line = ass.split('\n').find((l) => l.endsWith(`}${word}`))
+        return Number(/pos\((\d+),/.exec(line)[1])
+      }
+      assert.ok(xOf('hello') < xOf('brave'), style)
+      assert.ok(xOf('brave') < xOf('new'), style)
+      assert.ok(xOf('new') < xOf('world'), style)
     }
-    assert.ok(xOf('hello') < xOf('brave'))
-    assert.ok(xOf('brave') < xOf('new'))
-    assert.ok(xOf('new') < xOf('world'))
   })
 
   it('line height sets the gap between wrapped rows', () => {
@@ -88,9 +90,9 @@ describe('caption styles', () => {
     const words = text
       .split(/\s+/)
       .map((t, i) => ({ start: i * 0.5, end: (i + 1) * 0.5, text: t }))
-    const rowsOf = (lineHeight) => {
+    const rowsOf = (lineHeight, style = 'highlight') => {
       const ass = buildAss([{ start: 0, end: 4.5, text, words }], {
-        style: 'highlight',
+        style,
         fontSize: 120,
         lineHeight,
       })
@@ -100,13 +102,15 @@ describe('caption styles', () => {
       }
       return [...ys].sort((a, b) => a - b)
     }
-    const tight = rowsOf(1.2)
-    const loose = rowsOf(2)
-    assert.equal(tight.length, 2)
-    assert.equal(loose.length, 2)
-    assert.equal(tight[1] - tight[0], Math.round(120 * 1.2))
-    assert.equal(loose[1] - loose[0], 240)
-    assert.deepEqual(rowsOf(1.35), rowsOf(undefined))
+    for (const style of ['highlight', 'pop', 'karaoke', 'rainbow']) {
+      const tight = rowsOf(1.2, style)
+      const loose = rowsOf(2, style)
+      assert.equal(tight.length, 2, style)
+      assert.equal(loose.length, 2, style)
+      assert.equal(tight[1] - tight[0], Math.round(120 * 1.2), style)
+      assert.equal(loose[1] - loose[0], 240, style)
+      assert.deepEqual(rowsOf(1.35, style), rowsOf(undefined, style), style)
+    }
   })
 
   it('plain captions also honour line height when they wrap', () => {
@@ -140,6 +144,67 @@ describe('caption styles', () => {
     const auto = buildAss(CUES, { width: 1080, height: 1920 })
     const autoStyle = auto.split('\n').find((line) => line.startsWith('Style:'))
     assert.equal(autoStyle.split(',')[2], String(Math.round(1080 * 0.055)))
+  })
+
+  it('every word-by-word style keeps RTL word order, one word per event', () => {
+    const text = 'من هوش مصنوعی هستم و می‌خوام به شما جوک'
+    const words = text.split(/\s+/).map((t, i) => ({ start: i * 0.5, end: (i + 1) * 0.5, text: t }))
+    const order = text.split(/\s+/)
+    for (const style of ['highlight', 'pop', 'flash', 'subtle', 'bounce', 'zoom', 'rainbow', 'words', 'karaoke']) {
+      const ass = buildAss([{ start: 0, end: 4.5, text, words }], { style, fontSize: 59 })
+      const placed = new Map()
+      for (const line of ass.split('\n')) {
+        if (!line.startsWith('Dialogue')) continue
+        const [, x, y] = /pos\((\d+),(\d+)\)/.exec(line)
+        const word = line.slice(line.lastIndexOf(',,') + 2).replace(/\{[^}]*\}/g, '').trim()
+        assert.equal(word.split(/\s+/).length, 1, `${style}: ${word}`)
+        if (!placed.has(word)) placed.set(word, { x: Number(x), y: Number(y) })
+      }
+      assert.equal(placed.size, order.length, style)
+      assert.equal(new Set([...placed.values()].map((p) => p.y)).size, 1, style)
+      for (let i = 1; i < order.length; i += 1) {
+        assert.ok(placed.get(order[i]).x < placed.get(order[i - 1]).x, `${style}: ${order[i]}`)
+      }
+    }
+  })
+
+  it('word-by-word animations apply to their own word, not the whole line', () => {
+    const words = [
+      { start: 0, end: 1, text: 'سلام' },
+      { start: 1, end: 2, text: 'دنیا' },
+    ]
+    const cue = [{ start: 0, end: 2, text: 'سلام دنیا', words }]
+    // bounce / zoom: the animated event holds only the current word
+    for (const [style, motion] of [['bounce', '\\fscx118'], ['zoom', '\\fscx145']]) {
+      const lines = buildAss(cue, { style }).split('\n').filter((line) => line.startsWith('Dialogue'))
+      const animated = lines.filter((line) => line.includes(motion))
+      assert.ok(animated.length >= 1, style)
+      for (const line of animated) {
+        const word = line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim()
+        assert.equal(word.split(/\s+/).length, 1, `${style} animates one word`)
+      }
+    }
+    // karaoke fills each word over its own duration
+    const karaoke = buildAss(cue, { style: 'karaoke' }).split('\n').filter((line) => line.includes('\\kf'))
+    assert.equal(karaoke.length, 2)
+    for (const line of karaoke) {
+      const word = line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim()
+      assert.equal(word.split(/\s+/).length, 1)
+    }
+    // words: the second word does not appear before it is spoken
+    const reveal = buildAss(cue, { style: 'words' }).split('\n').filter((line) => line.startsWith('Dialogue'))
+    const second = reveal.find((line) => line.includes('دنیا'))
+    assert.match(second, /^Dialogue: 0,0:00:01\.00,/)
+  })
+
+  it('slide and box sit at the bottom, like the other captions', () => {
+    for (const style of ['slide', 'box']) {
+      const ass = buildAss(CUES, { style, height: 1920 })
+      const move = /\\move\((\d+),(\d+),(\d+),(\d+),/.exec(ass)
+      assert.ok(move, style)
+      assert.equal(Number(move[4]), 1920 - Math.round(1920 * 0.06), style)
+      assert.ok(Number(move[2]) > Number(move[4]), `${style} rises from below`)
+    }
   })
 
   it('keeps RTL lines in logical order', () => {
@@ -209,10 +274,16 @@ describe('caption styles', () => {
   it('estimates word timings when the engine gave none', () => {
     const ass = buildAss([{ start: 0, end: 2, text: 'بدون زمان کلمه' }], { style: 'words' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
-    assert.equal(lines.length, 1)
-    const tags = [...lines[0].matchAll(/\\k(\d+)}/g)].map((match) => Number(match[1]))
-    assert.equal(tags.length, 3)
-    assert.ok(tags.every((tag) => tag > 0))
+    assert.equal(lines.length, 3)
+    // one word per event, each starting later than the previous one
+    const starts = lines.map((line) => line.split(',')[1])
+    assert.equal(new Set(starts).size, 3)
+    assert.match(lines[0], /0:00:00\.00,/)
+    assert.match(lines.at(-1), /,0:00:02\.00,/)
+    for (const line of lines) {
+      const word = line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim()
+      assert.equal(word.split(/\s+/).length, 1)
+    }
   })
 
   it('escapes braces so ASS tags cannot be injected from the text', () => {

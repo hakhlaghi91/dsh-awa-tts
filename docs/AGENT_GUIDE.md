@@ -918,9 +918,29 @@ Cue cutting rules:
 - `/api/subtitles/ass` uses the caller's values when either `maxSeconds` or `maxChars` is sent (the missing one counts as `0`); when both are omitted it cuts with the style's own limits (`highlight`: 28 chars / 3 s, `classic`: 32 / 3, `pop`: 24 / 2.5, `flash`: 16 / 1, ...). Send `0` for both to keep the cues exactly as given.
 - Word timings from STT are preserved when a cue is split.
 
-`lineHeight` is honoured by `classic` (wrapped rows are placed manually) and `highlight` (positioned word events). The other animated styles (`fade`, `slide`, `shake`, `box`, `words`, `karaoke`, `bounce`, `zoom`, `pop`, `flash`, `subtle`, `rainbow`, `typewriter`) still let libass wrap one dialogue, so they use libass's built-in row spacing and ignore `lineHeight`. Those multi-word single-dialogue styles can also reorder RTL words when per-word styling changes; `classic` and `highlight` are the safe choices for Persian.
+`lineHeight` is honoured by every style in the default `logical` mode: plain styles (`classic`, `fade`, `slide`, `shake`, `box`) place their wrapped rows manually, `typewriter` re-centres each revealed prefix, and every word-by-word style (`highlight`, `pop`, `flash`, `subtle`, `bounce`, `zoom`, `rainbow`, `words`, `karaoke`) is drawn as one positioned event per word. That also keeps RTL word order correct: libass never sees a multi-word run with per-word styling to reorder. With `bidi: "visual"` (only for players that do not apply bidi) the word styles fall back to one dialogue with plain libass wrapping, so `lineHeight` is not applied there.
 
 Caption styles: `classic`, `highlight`, `words`, `karaoke`, `bounce`, `zoom`, `rainbow`, `typewriter`, `pop`, `fade`, `slide`, `shake`, `box`, `flash`, `subtle`.
+
+What each one does:
+
+| Style | Behaviour |
+| --- | --- |
+| `classic` | Static white text with a black outline, bottom-centred |
+| `highlight` | Each spoken word turns yellow at its own word time |
+| `words` | Words appear one by one as they are spoken and stay |
+| `karaoke` | Each word fills from white to yellow over its own duration |
+| `bounce` | The current word scales up a little and settles back |
+| `zoom` | The current word zooms up more strongly and settles back |
+| `rainbow` | Every word gets its own colour, static |
+| `typewriter` | The spoken text is written word by word, re-centred as it grows |
+| `pop` | The current word turns green and pops |
+| `fade` | The whole caption fades in and out |
+| `slide` | The caption rises from below the bottom margin |
+| `shake` | The caption shakes briefly on entry |
+| `box` | Opaque coloured box behind the text, rising on entry |
+| `flash` | The current word turns yellow and bounces briefly |
+| `subtle` | The current word is bright, upcoming words are dimmed |
 
 ```bash
 # Style a project's subtitles: 80px, red box at 60%, 1.6 row pitch

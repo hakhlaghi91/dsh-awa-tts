@@ -153,7 +153,7 @@ export function buildOpenApi({ version, url }) {
         post: {
           summary: 'Restyle SRT or project subtitles into ASS',
           description:
-            'When both maxSeconds and maxChars are omitted the style cut limits apply; send either to use your own limits (a missing one counts as 0, 0 disables). lineHeight is honoured by classic and highlight.',
+            'When both maxSeconds and maxChars are omitted the style cut limits apply; send either to use your own limits (a missing one counts as 0, 0 disables). lineHeight applies to every style in logical mode.',
           requestBody: {
             required: true,
             content: json({

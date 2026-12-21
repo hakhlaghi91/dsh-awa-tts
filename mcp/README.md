@@ -41,7 +41,7 @@ node mcp/server.js
 وضعیت پیگیری می‌شوند؛ هیچ ابزاری دقیقه‌ها بلاک نمی‌شود.
 
 `subtitles_transcribe` و `subtitles_ass` همان گزینه‌های استایل رابط گرافیکی را می‌گیرند:
-`style`، `fontSize`، `fontScale`، `padding` (حاشیهٔ کناری/عرض شکستن خط)، `lineHeight` (فاصلهٔ سطرها، روی `classic` و `highlight`)، `background` (`#RRGGBB`)، `backgroundOpacity` (۰ تا ۱)، `maxSeconds` و `maxChars` (۰ = غیرفعال). در `subtitles_ass` اگر محدودیت طول خط نفرستید، محدودیت خود استایل اعمال می‌شود. هایلایت کلمه در `highlight` از زمان واقعی کلمات STT استفاده می‌کند.
+`style`، `fontSize`، `fontScale`، `padding` (حاشیهٔ کناری/عرض شکستن خط)، `lineHeight` (فاصلهٔ سطرها؛ در حالت پیش‌فرض روی همهٔ استایل‌ها)، `background` (`#RRGGBB`)، `backgroundOpacity` (۰ تا ۱)، `maxSeconds` و `maxChars` (۰ = غیرفعال). در `subtitles_ass` اگر محدودیت طول خط نفرستید، محدودیت خود استایل اعمال می‌شود. هایلایت کلمه در `highlight` از زمان واقعی کلمات STT استفاده می‌کند.
 
 ## منابع (resources)
 

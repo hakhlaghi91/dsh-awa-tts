@@ -114,7 +114,8 @@ curl -s -X POST $BASE/api/subtitles/resegment -H 'content-type: application/json
 ```
 
 - گزینه‌ها: `style` (`classic`, `highlight`, `words`, `karaoke`, `bounce`, `zoom`, `rainbow`, `typewriter`, `pop`, `fade`, `slide`, `shake`, `box`, `flash`, `subtle`)، `fontSize` (پیکسل؛ خالی = خودکار)، `padding` (حاشیهٔ کناری؛ عرض قابل استفاده برای شکستن خط)، `lineHeight` (ضریب فاصلهٔ سطرها، پیش‌فرض ۱.۳۵)، `background` (`#RRGGBB`)، `backgroundOpacity` (۰ تا ۱)، `maxSeconds`/`maxChars` (۰ = غیرفعال).
-- `lineHeight` روی `classic` و `highlight` اعمال می‌شود؛ بقیهٔ استایل‌ها از فاصلهٔ سطر خود libass استفاده می‌کنند.
+- `lineHeight` روی همهٔ استایل‌ها در حالت پیش‌فرض `logical` اعمال می‌شود: استایل‌های کلمه‌به‌کلمه هر کلمه را در یک رویداد جدا و جای‌گذاری‌شده می‌کشند، پس ترتیب راست‌به‌چپ هم حفظ می‌شود. فقط در `bidi: "visual"` (برای پخش‌کننده‌های بدون bidi) استایل‌های کلمه‌ای به یک دیالوگ ساده برمی‌گردند و ارتفاع سطر اعمال نمی‌شود.
+- `slide` و `box` از پایین صفحه بالا می‌آیند (نزدیک حاشیهٔ پایین)، مثل بقیهٔ زیرنویس‌ها.
 - هایلایت کلمه در STT از زمان واقعی کلمات موتور استفاده می‌کند؛ اگر موتور زمان کلمه نداده باشد (SRT دستی/ترجمه) تخمینی بر اساس طول کلمه است.
 - در `/api/subtitles/ass` اگر `maxSeconds`/`maxChars` را نفرستی، محدودیت خود استایل اعمال می‌شود؛ برای حفظ دقیق خطوط فعلی `0` بفرست.
 - ابزارهای MCP: `subtitles_ass`، `subtitles_transcribe`، `subtitles_resegment`، `subtitles_stt_engines`.

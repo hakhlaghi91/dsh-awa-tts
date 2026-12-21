@@ -16,17 +16,17 @@ export const CAPTION_STYLES = {
   highlight: { label: 'هایلایت کلمه‌به‌کلمه', description: 'کلمهٔ در حال گفتن رنگی می‌شود' },
   words: { label: 'یکی‌یکی', description: 'کلمات به‌ترتیب گفتن ظاهر می‌شوند' },
   karaoke: { label: 'کروکی', description: 'پر شدن نرم هر کلمه' },
-  bounce: { label: 'پرش', description: 'هر کلمه کمی بزرگ و برگشت' },
-  zoom: { label: 'زوم', description: 'کلمهٔ در حال گفتن بزرگ می‌شود' },
+  bounce: { label: 'پرش', description: 'کلمهٔ جاری کمی بزرگ می‌شود و برمی‌گردد' },
+  zoom: { label: 'زوم', description: 'کلمهٔ جاری بزرگ می‌شود و برمی‌گردد' },
   rainbow: { label: 'رنگین‌کمان', description: 'هر کلمه یک رنگ' },
-  typewriter: { label: 'ماشین‌تحریر', description: 'حرف‌به‌حرف نوشته می‌شود' },
-  pop: { label: 'پاپ', description: 'هر خط با بزرگ‌شدن کوتاه ظاهر می‌شود' },
+  typewriter: { label: 'ماشین‌تحریر', description: 'کلمه‌به‌کلمه، هم‌زمان با گفتن، نوشته می‌شود' },
+  pop: { label: 'پاپ', description: 'کلمهٔ جاری سبز می‌شود و کوتاه بزرگ و برمی‌گردد' },
   fade: { label: 'محو', description: 'ظهور و محو نرم' },
   slide: { label: 'سرخوردن', description: 'خط از پایین بالا می‌آید' },
   shake: { label: 'لرزش', description: 'خط کمی می‌لرزد' },
   box: { label: 'جعبه', description: 'پس‌زمینهٔ رنگی پشت متن' },
-  flash: { label: 'فلش', description: 'کلمهٔ جاری با پرش کوتاه روشن می‌شود' },
-  subtle: { label: 'ملایم', description: 'کلمات غیرجاری کم‌رنگ‌تر می‌مانند' },
+  flash: { label: 'فلش', description: 'کلمهٔ جاری زرد می‌شود و کوتاه می‌پرد' },
+  subtle: { label: 'ملایم', description: 'کلمهٔ جاری روشن است و بقیه کم‌رنگ‌تر می‌مانند' },
 }
 
 // The motions Concat knows (concat-doc/src/model/look.rs).
@@ -297,24 +297,43 @@ const plainRows = (text, { width, fontSize, margin, font }) => {
 const rowPitch = (fontSize, lineHeight) =>
   Math.round(fontSize * (Number(lineHeight) > 0 ? Number(lineHeight) : 1.35))
 
-/**
- * One Dialogue per word per state, each containing a SINGLE word. A bidi
- * player has nothing to reorder inside a one word run, so the sentence keeps
- * its order while the highlight moves from word to word.
- */
-const positionedWordEvents = (
-  cue,
-  { width, height, fontSize, margin, marginBottom, colour = YELLOW, dimUpcoming = true, font = 'Vazirmatn', lineHeight = 1.35 },
-) => {
-  const words = wordsFor(cue)
-  if (!words.length) return []
-  const rtl = isRtl(cue.text)
-  const { rows, space } = layoutRows(words, { width, fontSize, margin, font })
+/** Rows of a plain caption placed at the chosen line height; null for one row. */
+const manualRows = (cue, { width, height, fontSize, margin, marginBottom, font, lineHeight }) => {
+  const rows = plainRows(cue.text, { width, fontSize, margin, font })
+  if (rows.length <= 1) return null
+  const gap = rowPitch(fontSize, lineHeight)
+  return rows.map((current, rowIndex) => ({
+    body: current.items.map(({ word }) => escapeText(word.text)).join(' '),
+    y: Math.round(height - marginBottom - (rows.length - 1 - rowIndex) * gap),
+  }))
+}
 
+// Word-by-word styles drawn as positioned single-word events: a bidi player
+// has nothing to reorder inside a one-word run, and each animation applies to
+// its own word only. `upcoming` / `current` / `spoken` are the three states.
+const POSITIONED_WORD_STYLES = {
+  highlight: { upcoming: { dim: true }, current: { colour: YELLOW }, spoken: {} },
+  pop: { upcoming: { dim: true }, current: { colour: '&H006BE236', motion: MOTIONS.pop }, spoken: {} },
+  flash: { upcoming: { dim: true }, current: { colour: YELLOW, motion: MOTIONS.bounce }, spoken: {} },
+  subtle: { upcoming: { dim: true }, current: {}, spoken: {} },
+  bounce: { current: { motion: '\\t(0,120,\\fscx118\\fscy118)\\t(120,280,\\fscx100\\fscy100)' } },
+  zoom: { current: { motion: '\\t(0,140,\\fscx145\\fscy145)\\t(140,320,\\fscx100\\fscy100)' } },
+  rainbow: { rainbow: true },
+  words: { reveal: true },
+  karaoke: { fill: true },
+}
+
+const stateTags = (state = {}) =>
+  `${state.colour ? `\\1c${state.colour}` : ''}${state.dim ? '\\alpha&H8C&' : ''}${state.motion ?? ''}`
+
+/** Centre x and y for every word, wrapping at the usable width. */
+const wordPositions = (words, { width, height, fontSize, margin, marginBottom, font, lineHeight }) => {
+  const rtl = isRtl(words.map((word) => word.text).join(' '))
+  const { rows, space } = layoutRows(words, { width, fontSize, margin, font })
   // Row height as a multiple of the font size; the default keeps a little
   // air between two rows, a larger value spreads them out.
   const rowGap = rowPitch(fontSize, lineHeight)
-  const events = []
+  const placed = []
   rows.forEach((current, rowIndex) => {
     // row 1 is the start of the sentence: the top row
     const y = Math.round(height - marginBottom - (rows.length - 1 - rowIndex) * rowGap)
@@ -322,18 +341,71 @@ const positionedWordEvents = (
     let edge = rtl ? width / 2 + current.width / 2 : width / 2 - current.width / 2
     for (const { word, size } of current.items) {
       const x = Math.round(rtl ? edge - size / 2 : edge + size / 2)
-      const text = escapeText(word.text)
-      const at = (from, to, tags) =>
-        events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},Default,,0,0,0,,{\\an5\\pos(${x},${y})${tags}}${text}`)
-      const start = Math.max(cue.start, word.start)
-      const finish = Math.min(cue.end, word.end)
-      if (start > cue.start) {
-        at(cue.start, start, `\\1c${WHITE}${dimUpcoming ? '\\alpha&H8C&' : ''}`)
-      }
-      if (finish > start) at(start, finish, `\\1c${colour}`)
-      if (cue.end > finish) at(finish, cue.end, `\\1c${WHITE}`)
+      placed.push({ word, x, y, index: words.indexOf(word) })
       edge += rtl ? -(size + space) : size + space
     }
+  })
+  return placed
+}
+
+/**
+ * One Dialogue per word per state, each containing a SINGLE word. A bidi
+ * player has nothing to reorder inside a one word run, so the sentence keeps
+ * its order while the highlight moves from word to word.
+ */
+const positionedWordEvents = (
+  cue,
+  { width, height, fontSize, margin, marginBottom, font = 'Vazirmatn', lineHeight = 1.35, config = POSITIONED_WORD_STYLES.highlight },
+) => {
+  const words = wordsFor(cue)
+  if (!words.length) return []
+  const events = []
+  for (const { word, x, y, index } of wordPositions(words, { width, height, fontSize, margin, marginBottom, font, lineHeight })) {
+    const text = escapeText(word.text)
+    const at = (from, to, tags) =>
+      events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},Default,,0,0,0,,{\\an5\\pos(${x},${y})${tags}}${text}`)
+    const start = Math.max(cue.start, word.start)
+    const finish = Math.min(cue.end, word.end)
+    if (config.rainbow) {
+      at(cue.start, cue.end, `\\1c${hueColour(index)}`)
+    } else if (config.reveal) {
+      if (start < cue.end) at(start, cue.end, '')
+    } else if (config.fill) {
+      if (start > cue.start) at(cue.start, start, `\\1c${WHITE}`)
+      if (finish > start) {
+        const centis = Math.max(1, Math.round((finish - start) * 100))
+        at(start, finish, `\\kf${centis}`)
+      }
+      if (cue.end > finish) at(finish, cue.end, `\\1c${YELLOW}`)
+    } else {
+      if (start > cue.start) at(cue.start, start, stateTags(config.upcoming))
+      if (finish > start) at(start, finish, stateTags(config.current))
+      if (cue.end > finish) at(finish, cue.end, stateTags(config.spoken))
+    }
+  }
+  return events
+}
+
+/** Typewriter: each word reveals the text spoken so far, re-centred as it grows. */
+const typewriterEvents = (
+  cue,
+  { width, height, fontSize, margin, marginBottom, font = 'Vazirmatn', lineHeight = 1.35 },
+) => {
+  const words = wordsFor(cue)
+  if (!words.length) return []
+  const events = []
+  words.forEach((word, index) => {
+    const from = Math.max(cue.start, word.start)
+    const to = Math.max(from, words[index + 1]?.start ?? cue.end)
+    if (to <= from) return
+    const prefix = words.slice(0, index + 1)
+    const rows = layoutRows(prefix, { width, fontSize, margin, font }).rows
+    const gap = rowPitch(fontSize, lineHeight)
+    rows.forEach((current, rowIndex) => {
+      const y = Math.round(height - marginBottom - (rows.length - 1 - rowIndex) * gap)
+      const body = current.items.map(({ word: item }) => escapeText(item.text)).join(' ')
+      events.push(`Dialogue: 0,${assTime(from)},${assTime(to)},Default,,0,0,0,,{\\an2\\pos(${Math.round(width / 2)},${y})}${body}`)
+    })
   })
   return events
 }
@@ -461,7 +533,20 @@ export function buildAss(
       ? breakVisualLines(rawShown, { width, fontSize: size, margin, reverse: true })
       : rawShown
 
-    switch (named) {
+    // Every word-by-word style is placed word by word (one word per event), so
+    // libass has no multi-word RTL run to reorder and each animation stays on
+    // its own word. Plain styles keep one dialogue per row.
+    const positionedConfig = bidi === 'logical' ? POSITIONED_WORD_STYLES[named] : null
+    const manual = bidi === 'logical' ? manualRows(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight }) : null
+    const centre = Math.round(width / 2)
+    const bottom = Math.round(height - marginBottom)
+    if (positionedConfig) {
+      cueEvents.push(
+        ...positionedWordEvents(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight, config: positionedConfig }),
+      )
+    } else if (named === 'typewriter' && bidi === 'logical') {
+      cueEvents.push(...typewriterEvents(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight }))
+    } else switch (named) {
       case 'pop':
         cueEvents.push(
           ...wordEvents(cue, { bidi,
@@ -502,41 +587,36 @@ export function buildAss(
         )
         break
       case 'fade':
-        line(`{\\fad(250,150)}${shown}`)
+        if (manual) {
+          for (const { body, y } of manual) line(`{\\an2\\pos(${centre},${y})\\fad(250,150)}${body}`)
+        } else line(`{\\fad(250,150)}${shown}`)
         break
       case 'slide':
-        line(
-          `{\\an2\\fad(200,0)\\move(${Math.round(width / 2)},${marginBottom + 60},${Math.round(width / 2)},${marginBottom},0,220)}${shown}`,
-        )
+        if (manual) {
+          for (const { body, y } of manual) {
+            line(`{\\an2\\fad(200,0)\\move(${centre},${y + 60},${centre},${y},0,220)}${body}`)
+          }
+        } else line(`{\\an2\\fad(200,0)\\move(${centre},${bottom + 60},${centre},${bottom},0,220)}${shown}`)
         break
       case 'shake':
-        line(
-          `{\\fad(80,0)\\t(0,60,\\frz2)\\t(60,120,\\frz-2)\\t(120,180,\\frz2)\\t(180,240,\\frz-2)\\t(240,320,\\frz0)}${shown}`,
-        )
+        if (manual) {
+          for (const { body, y } of manual) {
+            line(`{\\an2\\pos(${centre},${y})\\fad(80,0)\\t(0,60,\\frz2)\\t(60,120,\\frz-2)\\t(120,180,\\frz2)\\t(180,240,\\frz-2)\\t(240,320,\\frz0)}${body}`)
+          }
+        } else line(`{\\fad(80,0)\\t(0,60,\\frz2)\\t(60,120,\\frz-2)\\t(120,180,\\frz2)\\t(180,240,\\frz-2)\\t(240,320,\\frz0)}${shown}`)
         break
       case 'box':
-        line(
-          `{\\an2\\fad(200,0)\\move(${Math.round(width / 2)},${marginBottom + 40},${Math.round(width / 2)},${marginBottom},0,220)}${shown}`,
-        )
+        if (manual) {
+          for (const { body, y } of manual) {
+            line(`{\\an2\\fad(200,0)\\move(${centre},${y + 40},${centre},${y},0,220)}${body}`)
+          }
+        } else line(`{\\an2\\fad(200,0)\\move(${centre},${bottom + 40},${centre},${bottom},0,220)}${shown}`)
         break
       case 'highlight':
-        if (bidi === 'logical') {
-          cueEvents.push(
-            ...positionedWordEvents(cue, { width, height, fontSize: size, margin, marginBottom, font, lineHeight }),
-          )
-        } else {
-          cueEvents.push(
-            ...wordEvents(cue, {
-              width,
-              height,
-              fontSize: size,
-              margin,
-              marginBottom,
-              showAll: true,
-              decorate: wordState(),
-            }),
-          )
-        }
+        // Only reached with bidi visual; logical mode is positioned above.
+        cueEvents.push(
+          ...wordEvents(cue, { bidi, width, height, fontSize: size, margin, marginBottom, showAll: true, decorate: wordState() }),
+        )
         break
       case 'words':
         line(karaokeBody(cue) ?? text)
@@ -568,22 +648,13 @@ export function buildAss(
         )
         break
       case 'typewriter':
+        // Only reached with bidi visual; logical mode is handled above.
         cueEvents.push(...wordEvents(cue, { bidi, width, height, fontSize: size, margin, marginBottom }))
         break
       default: {
-        // libass has no line-height setting, so a wrapped plain caption is
-        // placed row by row at the same pitch as the animated styles.
-        const wrapped = bidi === 'visual' ? [] : plainRows(cue.text, { width, fontSize: size, margin, font })
-        if (wrapped.length > 1) {
-          const gap = rowPitch(size, lineHeight)
-          wrapped.forEach((current, rowIndex) => {
-            const y = Math.round(height - marginBottom - (wrapped.length - 1 - rowIndex) * gap)
-            const body = current.items.map(({ word }) => escapeText(word.text)).join(' ')
-            line(`{\\an2\\pos(${Math.round(width / 2)},${y})}${body}`)
-          })
-        } else {
-          line(shown)
-        }
+        if (manual) {
+          for (const { body, y } of manual) line(`{\\an2\\pos(${centre},${y})}${body}`)
+        } else line(shown)
         break
       }
     }
