@@ -385,7 +385,10 @@ export function buildAss(
         )
         break
       case 'highlight':
-        line(karaokeBody(cue) ?? text)
+        // Any per-word tag (colour or karaoke) makes the player split the line
+        // into runs and lose the right-to-left order. A line level animation
+        // keeps one run, so the text stays in order.
+        line(`{\\fad(160,120)\\t(0,220,\\fscx104\\fscy104)}${shown}`)
         break
       case 'words':
         line(karaokeBody(cue) ?? text)

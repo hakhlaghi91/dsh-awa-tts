@@ -27,12 +27,12 @@ describe('caption styles', () => {
     }
   })
 
-  it('highlight is one karaoke event per cue', () => {
+  it('highlight animates the line without splitting it', () => {
     const ass = buildAss(CUES, { style: 'highlight' })
     const lines = ass.split('\n').filter((line) => line.startsWith('Dialogue'))
     assert.equal(lines.length, 1)
-    assert.match(lines[0], /\\k\d+}سلام/)
-    assert.match(lines[0], /\\k\d+}دنیا/)
+    assert.match(lines[0], /\\fad\(160,120\)/)
+    assert.doesNotMatch(lines[0], /\\k\d+/) // no per word tag
   })
 
   it('keeps RTL lines in logical order', () => {
