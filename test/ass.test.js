@@ -101,8 +101,8 @@ describe('caption styles', () => {
     // every event keeps the whole line; only the spoken words are visible
     const plain = (line) => line.split(',,').pop().replace(/\{[^}]*\}/g, '').trim()
     for (const line of lines) assert.equal(plain(line), 'کلمه زمان بدون')
-    assert.equal((lines[0].match(/\\alpha&HFF&/g) ?? []).length, 2)
-    assert.equal((lines[2].match(/\\alpha&HFF&/g) ?? []).length, 0)
+    assert.equal((lines[0].match(/\\alpha&H8C&/g) ?? []).length, 2)
+    assert.equal((lines[2].match(/\\alpha&H8C&/g) ?? []).length, 0)
   })
 
   it('escapes braces so ASS tags cannot be injected from the text', () => {

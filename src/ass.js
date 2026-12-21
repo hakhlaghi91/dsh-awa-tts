@@ -348,7 +348,7 @@ export function buildAss(
                 marginBottom,
                 showAll: true,
                 decorate: (_word, index, _current, currentIndex) =>
-                  index <= currentIndex ? '' : '{\\alpha&HFF&}',
+                  index <= currentIndex ? '' : '{\\alpha&H8C&}',
               })
             : [line(karaokeBody(cue) ?? text)]),
         )
