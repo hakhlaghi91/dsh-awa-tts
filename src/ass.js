@@ -89,6 +89,19 @@ export const toAssColour = (hex, opacity = 1) => {
   return `&H${alpha}${clean.slice(4, 6)}${clean.slice(2, 4)}${clean.slice(0, 2)}`.toUpperCase()
 }
 
+/**
+ * Concat's word states: a word already said is plain, the word being said is
+ * highlighted (yellow or green, optionally with a motion), the ones still to
+ * come can be dimmed to 45% opacity.
+ */
+const wordState =
+  ({ colour = YELLOW, motion = '', dimUpcoming = false } = {}) =>
+  (_word, _index, current, currentIndex) => {
+    if (current) return `{\\1c${colour}${motion}}`
+    if (dimUpcoming && _index > currentIndex) return '{\\alpha&H8C&}'
+    return ''
+  }
+
 const assTime = (seconds) => {
   const ms = Math.max(0, Math.round(seconds * 1000))
   const h = Math.floor(ms / 3_600_000)
@@ -332,7 +345,7 @@ export function buildAss(
                 margin,
                 marginBottom,
                 showAll: true,
-                decorate: (_word, _index, current) => (current ? `{\\1c${YELLOW}}` : `{\\1c${WHITE}}`),
+                decorate: wordState(),
               })
             : [line(karaokeBody(cue) ?? text)]),
         )
@@ -363,7 +376,7 @@ export function buildAss(
                 margin,
                 marginBottom,
                 showAll: true,
-                decorate: (_word, _index, current) => (current ? `{\\1c${YELLOW}}` : `{\\1c${WHITE}}`),
+                decorate: wordState({ dimUpcoming: true }),
               })
             : [line(karaokeBody(cue, 'kf') ?? text)]),
         )
