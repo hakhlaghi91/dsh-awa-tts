@@ -109,8 +109,8 @@ const wordState =
   (_word, index, current, currentIndex) => {
     // ASS overrides last until changed: every word sets its colour explicitly,
     // or the highlight would spill over the rest of the line.
-    if (index <= currentIndex) return `{\\1c${colour}${motion}}`
-    if (dimUpcoming) return `{\\1c${WHITE}\\alpha&H8C&}`
+    if (current) return `{\\1c${colour}${motion}}`
+    if (index > currentIndex) return `{\\1c${WHITE}\\alpha&H8C&}`
     return `{\\1c${WHITE}}`
   }
 
